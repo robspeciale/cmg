@@ -66,7 +66,7 @@ export default function HomePage() {
         body="We document your loss, file your claim and negotiate with your carrier until the settlement reflects the damage. No fee unless we recover."
         actions={
           <>
-            <Button href={claimHref}>Start your free claim review</Button>
+            <Button href="/contact">Start your free claim review</Button>
             <Button href={telHref} variant="secondary">
               Call 24/7 &middot; {site.phone}
             </Button>

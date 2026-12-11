@@ -73,7 +73,11 @@ export const lossDate = z
   .string()
   .trim()
   .regex(/^\d{4}-\d{2}-\d{2}$/, "Enter the date of loss.")
-  .refine((value) => !Number.isNaN(Date.parse(`${value}T00:00:00Z`)), {
+  .refine((value) => {
+    // Date normalizes some invalid days into the next month.
+    const date = new Date(`${value}T00:00:00Z`);
+    return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value;
+  }, {
     message: "Enter a real date.",
   })
   .refine((value) => value >= EARLIEST_LOSS_DATE, {

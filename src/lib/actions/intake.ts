@@ -1,7 +1,7 @@
 "use server";
 
 import { headers } from "next/headers";
-import { checkFormRateLimits, checkRateLimit, clientIpFromHeaders, inetOrNull, RATE_LIMITS } from "@/lib/rate-limit";
+import { checkFormRateLimits, rateLimitResult, clientIpFromHeaders, inetOrNull, RATE_LIMITS } from "@/lib/rate-limit";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { verifyTurnstile } from "@/lib/turnstile";
 import { parseIntakeInput } from "@/lib/intake/submission";
@@ -9,7 +9,8 @@ import { resolveIntakeReferral } from "@/lib/intake/referral";
 import { parseIntakeManifest } from "@/lib/intake/manifest";
 import { prepareIntakeSession, finalizeIntakeSession, uploadTokenHash, validUploadCapability } from "@/lib/intake/upload-session";
 import type { IntakeStartState, IntakeFinalizeState } from "@/lib/intake/upload-types";
-import { fieldErrorsFrom, GENERIC_ERROR, invalid, RATE_LIMIT_ERROR, VERIFICATION_ERROR, type FormState } from "./types";
+import { fieldErrorsFrom, GENERIC_ERROR, invalid, type FormState } from "./types";
+import { PUBLIC_VERIFICATION_ERROR, submissionRefused } from "./public-form-errors";
 
 export async function submitIntake(_previous: FormState, formData: FormData): Promise<IntakeStartState> {
   const requestHeaders = await headers();
@@ -23,10 +24,7 @@ export async function submitIntake(_previous: FormState, formData: FormData): Pr
     ip,
     email: rawEmail.length > 0 ? rawEmail : null,
   });
-  if (!withinLimits) {
-    console.warn("[intake] rate limited");
-    return { status: "error", message: RATE_LIMIT_ERROR };
-  }
+  if (!withinLimits) return submissionRefused(withinLimits);
 
   const turnstile = await verifyTurnstile(
     formData.get("cf-turnstile-response"),
@@ -34,7 +32,7 @@ export async function submitIntake(_previous: FormState, formData: FormData): Pr
   );
   if (!turnstile.ok) {
     console.warn("[intake] turnstile rejected", { reason: turnstile.reason });
-    return { status: "error", message: VERIFICATION_ERROR };
+    return { status: "error", message: PUBLIC_VERIFICATION_ERROR };
   }
 
   const parsed = parseIntakeInput(formData);
@@ -45,7 +43,7 @@ export async function submitIntake(_previous: FormState, formData: FormData): Pr
   try {
     const admin = createAdminClient();
     const referral = await resolveIntakeReferral(admin, formData.get("vendorReferralCode"));
-    if (!referral.ok) return { status: "error", message: "This referral link is unavailable. Contact CMG for help or open the intake without a referral link." };
+    if (!referral.ok) return invalid({ vendorReferralCode: "This referral link is unavailable." });
     return await prepareIntakeSession(admin, parsed.data, metadata, ipInet, referral.partner);
   } catch {
     // Reservations remain available to the cleanup worker after a failed call.
@@ -57,13 +55,11 @@ export async function submitIntake(_previous: FormState, formData: FormData): Pr
 export async function finalizeIntakeUpload(id: string, token: string): Promise<IntakeFinalizeState> {
   const requestHeaders = await headers();
   const ip = clientIpFromHeaders(requestHeaders);
-  if (!(await checkRateLimit(RATE_LIMITS.intakeFinalizeIp, ip))) {
-    return { status: "error", message: RATE_LIMIT_ERROR };
-  }
+  const ipAllowed = await rateLimitResult(RATE_LIMITS.intakeFinalizeIp, ip);
+  if (!ipAllowed) return submissionRefused(ipAllowed);
   if (!validUploadCapability(id, token)) return { status: "error", message: GENERIC_ERROR };
-  if (!(await checkRateLimit(RATE_LIMITS.intakeFinalizeToken, uploadTokenHash(token)))) {
-    return { status: "error", message: RATE_LIMIT_ERROR };
-  }
+  const tokenAllowed = await rateLimitResult(RATE_LIMITS.intakeFinalizeToken, uploadTokenHash(token));
+  if (!tokenAllowed) return submissionRefused(tokenAllowed);
   // The capability can exist only after rate limit, Turnstile, and validation.
   // A retry does not consume the original single-use Turnstile token again.
   try {

@@ -75,6 +75,8 @@ import { acceptIntake } from "./intake-queue";
 import { idleState } from "./types";
 
 const POLICY = {
+  signerCount: "1", verifiedSigners: "yes",
+  firstName1: "Test", lastName1: "Owner", email1: "owner@example.test",
   carrier: "Citizens Property Insurance",
   policyNumber: "FL-88213-A",
   carrierTenure: "three_plus_years",
@@ -89,7 +91,7 @@ function form(fields: Record<string, string>): FormData {
 }
 
 const acceptArgs = () =>
-  stub.rpcCalled.mock.calls.find(([name]) => name === "accept_intake_transaction")?.[1] as
+  stub.rpcCalled.mock.calls.find(([name]) => name === "accept_reviewed_intake" || name === "accept_intake_transaction")?.[1] as
     | Record<string, unknown>
     | undefined;
 
@@ -113,6 +115,39 @@ describe("acceptIntake — a partner-portal referral", () => {
       p_partner_company_id: stub.PORTAL_COMPANY_ID,
       p_new_partner_name: null,
     });
+  });
+
+  it("still confirms the policy on a partner referral with an existing carrier", async () => {
+    stub.claim.carrier = "Already saved";
+    const result = await acceptIntake(idleState, form({
+      partnerChoice: "existing", partnerCompanyId: stub.PORTAL_COMPANY_ID,
+    }));
+    expect(result.status).toBe("success");
+    expect(acceptArgs()).toMatchObject({ p_carrier: POLICY.carrier, p_policy_number: POLICY.policyNumber });
+  });
+
+  it("requires a complete signer review before any write", async () => {
+    const state = await acceptIntake(idleState, form({
+      partnerChoice: "existing", partnerCompanyId: stub.PORTAL_COMPANY_ID, verifiedSigners: "",
+    }));
+    expect(state.fieldErrors?.verifiedSigners).toBeTruthy();
+    expect(stub.rpcCalled).not.toHaveBeenCalled();
+  });
+
+  it("sends both verified signers to the same transaction", async () => {
+    const fields = {
+      partnerChoice: "existing", partnerCompanyId: stub.PORTAL_COMPANY_ID, signerCount: "2",
+      firstName2: "Second", lastName2: "Owner", email2: " OWNER@example.test ",
+    };
+    const refused = await acceptIntake(idleState, form(fields));
+    expect(refused.fieldErrors?.email2).toBeTruthy();
+    expect(stub.rpcCalled).not.toHaveBeenCalled();
+    const result = await acceptIntake(idleState, form({ ...fields, email2: "second@example.test" }));
+    expect(result.status).toBe("success");
+    expect(acceptArgs()).toMatchObject({ p_signers: [
+      { firstName: "Test", lastName: "Owner", email: "owner@example.test" },
+      { firstName: "Second", lastName: "Owner", email: "second@example.test" },
+    ] });
   });
 
   it.each([

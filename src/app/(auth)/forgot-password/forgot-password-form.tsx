@@ -1,6 +1,5 @@
 "use client";
 
-import Link from "next/link";
 import { useActionState, useEffect, useRef } from "react";
 import { TextField } from "@/components/forms/controls";
 import {
@@ -40,10 +39,7 @@ export function ForgotPasswordForm() {
       <SuccessPanel heading="Check your email." ref={successRef}>
         <SuccessBody>{state.message}</SuccessBody>
         <p className="mt-[14px] text-[14px] leading-[1.7] text-ink/65">
-          The link works once and expires in one hour.{" "}
-          <Link href="/login" className="text-accent underline underline-offset-4">
-            Back to sign in
-          </Link>
+          The link works once and expires in one hour.
         </p>
       </SuccessPanel>
     );

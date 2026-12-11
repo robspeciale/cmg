@@ -13,6 +13,8 @@ import { isSurfaceOpen } from "@/lib/site-mode";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { createClient } from "@/lib/supabase/server";
 import { FEE_PERCENT_DEFAULT } from "@/lib/settings/config";
+import { dispatchOutbox } from "@/lib/email/outbox";
+import { readSigners, signerFields } from "./intake-signers";
 import { inviteIntakeClaimants } from "./intake-invites";
 import { readIntakePolicyDetails } from "./intake-policy";
 import {
@@ -36,6 +38,7 @@ import {
  * intake would have been accepted with no partner attached and nothing said.
  */
 const ACCEPT_FIELDS = [
+  ...signerFields,
   "adjusterId",
   "partnerCompanyId",
   "newPartnerName",
@@ -94,40 +97,8 @@ async function loadQueuedClaim(
   return { claim: data };
 }
 
-/**
- * ACCEPT — the one flow in the admin that touches five relations, an external
- * mail queue and the auth system.
- *
- * There is no client-side transaction to wrap it in: supabase-js issues one
- * PostgREST request per statement and each commits on its own. What is
- * available is *ordering*, and the order below is chosen so that every partial
- * failure leaves the intake in a state a second attempt can correct, with a
- * single atomic statement as the commit point.
- *
- *   1. Partner company created, if the operator chose to create one.
- *      Failure: nothing else has happened; the claim is still queued.
- *   2. Adjuster assigned, through `reassign_claim()`.
- *      Failure: still queued. Assignment is idempotent, so a retry is clean.
- *   3. ► COMMIT POINT — one UPDATE setting `partner_company_id` and `status`
- *      together. One statement is one transaction, so the claim never exists in
- *      a state where it has been accepted but not attributed, or attributed but
- *      not accepted. After this the intake leaves the queue and a second accept
- *      is refused by the `new_intake` check above, which is what makes the
- *      remaining steps safe to be non-transactional.
- *   4. History row, feed entry, homeowner email. Best-effort and *reported*:
- *      the `audit_claims` trigger has already recorded the state change with
- *      its actor, so the record of what happened cannot be lost here — only its
- *      presentation can, and any failure is returned as a sentence.
- *   5. Invites, last, because an email is the only step that cannot be undone.
- *      A failure here leaves an accepted claim whose claimants have no portal
- *      yet, which the Claimants tab fixes with one click.
- *
- * Steps 1–3 are refused outright for anyone but the owner, and not by a check
- * written here: `partner_companies_insert_owner`, `public.guard_claim_update()`
- * and `claims_update_manage` on a claim with no assigned adjuster each reduce
- * to `is_owner()`. The capability test below exists to say so in a sentence
- * before the write, not instead of it.
- */
+// Acceptance, signer corrections, status mail and fees commit in one RPC.
+// Failures after that point must not invite staff to submit the intake again.
 export async function acceptIntake(
   _previous: FormState,
   formData: FormData,
@@ -161,14 +132,9 @@ export async function acceptIntake(
     };
   }
 
-  /* The policy side of a partner referral. §6 puts it here — the referring rep
-     is not asked for a carrier or a policy number, so acceptance is the moment
-     CMG has the homeowner on the phone and can take them.
-     `claim.carrier === null` is the test rather than "did the form send these",
-     so a submission that simply omits the fields is refused instead of accepted
-     with the gap intact. */
-  const policyDetails =
-    claim.carrier === null ? readIntakePolicyDetails(formData) : null;
+  // A partner referral still requires confirmation when staff saved a policy earlier.
+  const policyDetails = claim.partner_company_id || claim.carrier === null
+    ? readIntakePolicyDetails(formData) : null;
   if (policyDetails && "fieldErrors" in policyDetails) {
     const marked = Object.keys(policyDetails.fieldErrors).length;
     return {
@@ -229,7 +195,12 @@ export async function acceptIntake(
 
   // ── 2. Assignment ─────────────────────────────────────────────────────
   const ip = inetOrNull(clientIpFromHeaders(await headers()));
-  const { error: assignError } = await supabase.rpc("accept_intake_transaction", {
+  const review = claim.partner_company_id ? readSigners(formData) : null;
+  if (review && Object.keys(review.fieldErrors).length > 0) {
+    return { status: "error", message: "Check every policyholder before accepting this referral.",
+      fieldErrors: review.fieldErrors, values: typed };
+  }
+  const args = {
     p_claim_id: claimId,
     p_adjuster_id: adjusterId,
     p_partner_choice: partnerChoice,
@@ -251,11 +222,19 @@ export async function acceptIntake(
        and falls back to this, so a claim never reaches the LOR with no rate on
        it. An existing financials row is left alone. */
     p_default_fee_percent: FEE_PERCENT_DEFAULT,
-  });
+  };
+  const { data: accepted, error: assignError } = review
+    ? await supabase.rpc("accept_reviewed_intake", { ...args, p_signers: review.signers })
+    : await supabase.rpc("accept_intake_transaction", args);
 
   if (assignError) {
     if (assignError.code === "42501") {
       return { status: "error", message: NOT_YOURS, values: typed };
+    }
+    if (assignError.code === "22023" || assignError.code === "55000") {
+      return { status: "error", values: typed, message: assignError.message === "invite role conflict"
+        ? "A signer’s email belongs to another type of account. Verify a separate address with that signer."
+        : "Check the policyholders and any invitations already in progress before accepting." };
     }
     if (assignError.code === "23514") {
       return {
@@ -268,17 +247,19 @@ export async function acceptIntake(
     if (assignError.code === "P0002") {
       return { status: "error", message: NOT_IN_QUEUE, values: typed };
     }
-    console.error("[intake] atomic acceptance failed", assignError.message);
+    console.error("[intake] atomic acceptance failed", assignError.code);
     return { status: "error", message: GENERIC_ERROR, values: typed };
   }
 
-  // ── 3. Commit point: attribution, policy and status in one statement ──
-  /* Carried by the same statement as the status change, so a referral cannot
-     leave the queue with the gap still in it — the atomicity the comment above
-     describes covers the policy columns for exactly the same reason it covers
-     attribution. */
-  // ── 4. History, feed, homeowner notification ──────────────────────────
   const warnings: string[] = [];
+  if (accepted && typeof accepted === "object" && !Array.isArray(accepted)
+      && typeof accepted.status_outbox_id === "string") {
+    try {
+      await dispatchOutbox(createAdminClient(), [accepted.status_outbox_id]);
+    } catch {
+      warnings.push("The status message is queued. Check email delivery in Settings.");
+    }
+  }
 
   // ── 5. Invites ────────────────────────────────────────────────────────
   /* `/invite` is a `/invite/:token` link and nothing else, so — same rule as
@@ -292,9 +273,14 @@ export async function acceptIntake(
      wasted token, so the desk can invite them for real once the portal
      opens. */
   const inviteSurfaceOpen = isSurfaceOpen("/invite");
-  const invited = inviteSurfaceOpen
-    ? await inviteIntakeClaimants(claimId, claim.claim_ref, session.userId, ip)
-    : { issued: 0, queued: 0, unqueued: 0, failed: 0 };
+  let invited = { issued: 0, queued: 0, unqueued: 0, failed: 0 };
+  if (inviteSurfaceOpen) {
+    try {
+      invited = await inviteIntakeClaimants(claimId, claim.claim_ref, session.userId, ip);
+    } catch {
+      warnings.push("Could not confirm every invitation. Check pending links on the Claimants tab before resending.");
+    }
+  }
   if (invited.failed > 0) {
     warnings.push(
       `${invited.failed} portal invitation${invited.failed === 1 ? "" : "s"} could not be sent. Resend from the Claimants tab.`,
@@ -312,7 +298,7 @@ export async function acceptIntake(
   revalidatePath("/admin");
 
   const sentence = !inviteSurfaceOpen
-    ? `${claim.claim_ref} accepted and under review. Portal invitations will be sent when the customer portal opens.`
+    ? `${claim.claim_ref} accepted and under review. When the portal opens, send invitations from Claimants.`
     : invited.issued > 0
       ? `${claim.claim_ref} accepted and under review. ${invited.issued} portal invitation${invited.issued === 1 ? "" : "s"} issued; ${invited.queued} queued for email.`
       : `${claim.claim_ref} accepted and under review.`;

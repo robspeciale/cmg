@@ -168,6 +168,7 @@ export type SettleInput = {
  * sweepers cannot send the same notification twice.
  */
 export type OutboxStore = {
+  current?: (row: ClaimedRow) => Promise<ClaimedRow | null>;
   claim: (limit: number, ids?: string[], templates?: readonly string[]) => Promise<ClaimedRow[]>;
   settle: (result: SettleInput) => Promise<void>;
 };
@@ -196,6 +197,8 @@ async function withTimeout<T>(promise: Promise<T>, timeoutMs: number, controller
     if (timeout) clearTimeout(timeout);
   }
 }
+
+class ObsoleteMessage extends Error {}
 
 export type DeliveryReport = {
   claimed: number;
@@ -257,9 +260,11 @@ export async function deliverClaimed(
 
     let sendFailure: unknown = null;
     try {
+      const current = store.current ? await store.current(row) : row;
+      if (!current) throw new ObsoleteMessage();
       const rendered = await renderNotification({
-        template: row.template,
-        payload: row.payload,
+        template: current.template,
+        payload: current.payload,
       } as NotificationMessage);
 
       const controller = new AbortController();
@@ -275,6 +280,16 @@ export async function deliverClaimed(
 
     } catch (cause) {
       sendFailure = cause;
+    }
+
+    if (sendFailure instanceof ObsoleteMessage) {
+      await store.settle({
+        id: row.id, leaseToken: row.lease_token, outcome: "dead",
+        error: "The invitation or claim status is no longer current.", retryInSeconds: null,
+      });
+      report.dead += 1;
+      report.stale += 1;
+      return;
     }
 
     if (sendFailure !== null) {

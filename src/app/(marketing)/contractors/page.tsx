@@ -6,11 +6,11 @@ import { StepList } from "@/components/marketing/step-list";
 import { Button } from "@/components/ui/button";
 import { Card, CardGrid } from "@/components/ui/card-grid";
 import { Section } from "@/components/ui/section";
-import { claimHref } from "@/lib/nav";
-import { site, telHref } from "@/lib/site";
+import { claimHref, contractorInquiryHref } from "@/lib/nav";
+import { site } from "@/lib/site";
 
 const DESCRIPTION =
-  "Refer your customer's claim to CMG and keep building. Licensed Florida public adjusters document, file and negotiate the claim — higher settlements, more selling time, and no risk of adjusting without a license.";
+  "Ask CMG about a contractor partnership or refer a homeowner. Licensed Florida public adjusters document, file and negotiate the claim.";
 
 export const metadata: Metadata = {
   title: "For Contractors",
@@ -29,8 +29,8 @@ export const metadata: Metadata = {
 const BENEFITS = [
   {
     eyebrow: "01",
-    title: "Higher settlements",
-    body: "We negotiate and settle claims at higher amounts, with every line item documented and paid — so the approved scope covers the work you actually quote.",
+    title: "Documented repairs",
+    body: "We document the damage and explain the proposed repairs to the insurance company.",
   },
   {
     eyebrow: "02",
@@ -44,8 +44,8 @@ const BENEFITS = [
   },
   {
     eyebrow: "04",
-    title: "Partner benefits",
-    body: "Referral partners get direct file access and claim transparency, direct claim payments, and settlement minimums — you always know where a claim stands.",
+    title: "Claim updates",
+    body: "Invited partners can see summaries and milestones for their referrals. The homeowner’s private documents stay private.",
   },
 ] as const;
 
@@ -63,7 +63,7 @@ const REFERRAL_STEPS = [
   {
     label: "Step 3",
     title: "You build",
-    body: "The claim settles at the documented scope, the homeowner is paid, and your crew gets to work.",
+    body: "You and the homeowner agree on the repairs and schedule the work.",
   },
 ] as const;
 
@@ -82,13 +82,11 @@ export default function ContractorsPage() {
             <span className="text-accent-300">You handle the roof.</span>
           </>
         }
-        body="CMG acts as your in-house public adjuster: refer the homeowner's claim to us and get back to building. Your clients get licensed representation and a better settlement; your crew gets the approved scope."
+        body="Ask about working with CMG or refer a claim with the homeowner. Our licensed public adjusters represent homeowners while you focus on repairs."
         actions={
           <>
-            <Button href={claimHref}>Become a referral partner</Button>
-            <Button href={telHref} variant="secondary">
-              Call {site.phone}
-            </Button>
+            <Button href={contractorInquiryHref}>Become a referral partner</Button>
+            <Button href={claimHref} variant="secondary">Refer a claim</Button>
           </>
         }
       />
@@ -120,13 +118,11 @@ export default function ContractorsPage() {
         <ClosingCta
           measure="md"
           heading="Add claims expertise to your crew."
-          intro="Tell us about your company and territory, and we'll walk you through the partnership — transparency, payments and minimums included."
+          intro="Tell us about your company and the areas you serve. We’ll explain how the partnership works."
           actions={
             <>
-              <Button href={claimHref}>Become a partner</Button>
-              <Button href={telHref} variant="secondary">
-                Call us
-              </Button>
+              <Button href={contractorInquiryHref}>Become a partner</Button>
+              <Button href={claimHref} variant="secondary">Refer a claim</Button>
             </>
           }
         />

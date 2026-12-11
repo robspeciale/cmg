@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import Link from "next/link";
 import { DocumentDownload, DocumentUpload } from "@/components/portal/document-controls";
 import { PortalPager } from "@/components/portal/pager";
 import { EmptyState, Panel, PanelBody } from "@/components/portal/surfaces";
@@ -73,9 +74,12 @@ export default async function PortalDocumentsPage({
       .eq("claim_id", id),
   ]);
 
-  const page = pageSlice(documents.data ?? [], PAGE_SIZE, reversed);
+  if (documents.error || count.error || !documents.data || count.count === null) {
+    throw new Error("Claim documents could not be loaded.");
+  }
+  const page = pageSlice(documents.data, PAGE_SIZE, reversed);
   const rows = page.rows;
-  const total = count.count ?? rows.length;
+  const total = count.count;
 
   const { olderThan: nextCursor, newerThan: prevCursor } = pageCursors({
     ids: rows.map((row) => formatTimeCursor(timeCursorFrom(row))),
@@ -89,7 +93,11 @@ export default async function PortalDocumentsPage({
   return (
     <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_340px] lg:items-start">
       <Panel title="Files on your claim">
-        {rows.length === 0 ? (
+        {rows.length === 0 && total > 0 ? (
+          <EmptyState headline="This page has no files.">
+            <Link href={base} className="text-accent underline">See the latest files</Link>
+          </EmptyState>
+        ) : rows.length === 0 ? (
           <EmptyState headline="No files are on your claim yet.">
             Anything we share with you appears here, alongside anything you send
             us. Photographs of the damage are the most useful thing you can add.

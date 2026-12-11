@@ -51,17 +51,24 @@ export async function beginTotpEnrollment(): Promise<EnrollmentState> {
   // `too_many_enrolled_mfa_factors` and can no longer enrol at all — locked out
   // of `/admin` by the mechanism meant to let them in. Verified factors are
   // never touched here.
-  const { data: existing } = await supabase.auth.mfa.listFactors();
-  for (const factor of existing?.all ?? []) {
+  const { data: existing, error: lookupError } = await supabase.auth.mfa.listFactors();
+  if (lookupError || !existing) {
+    return { status: "error", message: "We could not check your authenticator. Try again." };
+  }
+  if (existing.totp.some((factor) => factor.status === "verified")) {
+    return { status: "error", message: "Your authenticator is already set up. Reload to enter your code." };
+  }
+  for (const factor of existing.all) {
     if (factor.status !== "verified") {
-      await supabase.auth.mfa.unenroll({ factorId: factor.id });
+      const { error } = await supabase.auth.mfa.unenroll({ factorId: factor.id });
+      if (error) return { status: "error", message: "We could not restart setup. Try again." };
     }
   }
 
   const { data, error } = await supabase.auth.mfa.enroll({ factorType: "totp" });
 
   if (error || !data) {
-    console.error("[mfa] enroll failed", error?.message);
+    console.error("[mfa] enroll failed", error?.code ?? "unknown");
     return {
       status: "error",
       message:

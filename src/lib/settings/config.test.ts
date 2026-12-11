@@ -64,6 +64,11 @@ function environment(overrides: Partial<IntegrationEnvironment> = {}): Integrati
     emailFrom: "CMG <claims@cmgpropertysolutions.net>",
     outboxDue: 0,
     outboxHeld: 0,
+    outboxFailed: 0,
+    outboxDead: 0,
+    outboxSent: 0,
+    outboxOldestMs: null,
+    outboxCutoffDays: 7,
     staffRecipientConfigured: true,
     turnstileSiteKey: "1x00000000000000000000AA",
     turnstileSecretKey: "1x0000000000000000000000000000000AA",
@@ -199,12 +204,16 @@ describe("buildIntegrations — Resend", () => {
   it("reports an absent key as mail queued but not delivered", () => {
     const resend = pick(environment(), "resend");
     expect(resend.state).toBe("absent");
-    expect(resend.detail).toMatch(/nothing is lost/i);
+    expect(resend.detail).toMatch(/stay in the queue/i);
+    expect(resend.detail).toMatch(/older than the age limit/i);
   });
 
-  it("reports a configured key as delivering", () => {
+  it("distinguishes provider acceptance from inbox delivery", () => {
     const resend = pick(environment({ resendApiKey: "re_live_key" }), "resend");
     expect(resend.state).toBe("ready");
+    expect(resend.headline).toContain("configured");
+    expect(resend.detail).toContain("does not confirm inbox delivery");
+    expect(resend.headline).not.toContain("delivered");
   });
 
   /* The panel used to say the queue was "still retried" without a key. The
@@ -214,7 +223,7 @@ describe("buildIntegrations — Resend", () => {
   it("does not claim an unconfigured queue is being retried", () => {
     const resend = pick(environment(), "resend");
     expect(resend.detail).not.toMatch(/still retried/i);
-    expect(resend.detail).toMatch(/leaves them alone/i);
+    expect(resend.headline).toMatch(/sending is off/i);
   });
 
   it("counts the backlog so an owner sees the size of what is waiting", () => {
@@ -227,9 +236,36 @@ describe("buildIntegrations — Resend", () => {
   });
 
   it("says the backlog could not be read rather than reporting it as zero", () => {
-    expect(pick(environment({ outboxDue: null }), "resend").facts).toContainEqual(
+    const resend = pick(environment({ resendApiKey: "re_live_key", outboxDue: null }), "resend");
+    expect(resend.state).toBe("attention");
+    expect(resend.facts).toContainEqual(
       expect.objectContaining({ value: "could not be read" }),
     );
+  });
+
+  it("shows the actual queue cutoff, overlapping counts and oldest waiting age", () => {
+    const resend = pick(environment({
+      resendApiKey: "re_live_key", outboxDue: 5, outboxHeld: 2, outboxFailed: 2,
+      outboxDead: 1, outboxSent: 7, outboxOldestMs: 4 * 86_400_000, outboxCutoffDays: 3,
+    }), "resend");
+    expect(resend.state).toBe("attention");
+    expect(resend.detail).toContain("past the queue age limit");
+    expect(resend.detail).toContain("Waiting includes held messages and failed attempts");
+    expect(Object.fromEntries(resend.facts.map(({ label, value }) => [label, value]))).toMatchObject({
+      "Waiting to send": "5 notifications",
+      "Oldest waiting": "4 days",
+      "Notifications held for review": "2 notifications",
+      "Failed attempts awaiting retry or review": "2 notifications",
+      "Stopped or expired": "1 notification",
+      "Accepted by provider": "7 notifications",
+      "Queue age limit": "3 days",
+    });
+  });
+
+  it("reports an explicitly disabled age limit", () => {
+    const resend = pick(environment({ outboxCutoffDays: 0 }), "resend");
+    expect(resend.facts).toContainEqual({ label: "Queue age limit", value: "off" });
+    expect(resend.detail).not.toContain("older than the age limit");
   });
 });
 

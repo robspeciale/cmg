@@ -24,6 +24,7 @@ const state = vi.hoisted(() => ({
   claimants: [] as Row[],
   financials: null as Row,
   adjuster: null as Row,
+  homeowner: null as Row,
   auditFails: false,
   buildThrows: false,
 }));
@@ -92,6 +93,16 @@ function adminStub() {
       if (table === "claimants") {
         return { select: () => ({ eq: () => list(state.claimants) }) };
       }
+      if (table === "profiles") {
+        return {
+          select: () => ({
+            eq: () => single(state.adjuster),
+            in: () => state.homeowner
+              ? { data: [state.homeowner], error: null }
+              : { data: null, error: { message: "Unavailable" } },
+          }),
+        };
+      }
       const row =
         table === "claims"
           ? state.claim
@@ -146,6 +157,7 @@ beforeEach(() => {
   ];
   state.financials = { fee_percent: 12.5 };
   state.adjuster = { first_name: "Sam", last_name: "Vale" };
+  state.homeowner = null;
   signedInAs("adjuster", ADJUSTER_ID);
 });
 
@@ -200,6 +212,29 @@ describe("prefilled LOR authorization", () => {
 });
 
 describe("prefilled LOR content gates", () => {
+  it.each([
+    [true, null, ""],
+    [true, "555-0100", "555-0100"],
+    [false, null, "(727) 555-0134"],
+  ])("uses the contact preference with flag %s and phone %s", async (flag, phone, expected) => {
+    state.claimants[0]!.user_id = "homeowner";
+    state.homeowner = { id: "homeowner", role: "customer", phone_preference_set: flag, phone };
+    await expect(prefillLorForClaim(CLAIM_ID)).resolves.toMatchObject({ ok: true });
+    const contents = mocks.build.mock.calls[0][0];
+    expect(contents.tokens).toContainEqual({ name: "Homeowner1.Phone", value: expected });
+    expect(contents.signers[0].phone).toBe(expected || null);
+    expect(state.claimants[0]!.phone).toBe("(727) 555-0134");
+  });
+
+  it("withholds the letter if the linked profile cannot be checked", async () => {
+    state.claimants[0]!.user_id = "homeowner";
+    await expect(prefillLorForClaim(CLAIM_ID)).resolves.toMatchObject({
+      ok: false,
+      code: "contact_unavailable",
+    });
+    expect(mocks.build).not.toHaveBeenCalled();
+  });
+
   it.each([
     ["no carrier", "missing_policy", () => void (state.claim!.carrier = null)],
     ["no policy number", "missing_policy", () => void (state.claim!.policy_number = null)],

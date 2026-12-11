@@ -3,10 +3,12 @@ import Link from "next/link";
 import { PortalCard, PortalEmpty, PortalShell } from "@/components/auth/portal-shell";
 import { ListPager } from "@/components/admin/list-pager";
 import { PartnerNav } from "@/components/partner/partner-nav";
+import { CompanyUnavailable } from "@/components/partner/company-unavailable";
 import { formatDateStamp, formatMoney, humanizeEnum } from "@/lib/format";
 import { clampPage, firstParam, offsetBounds, parsePageNumber } from "@/lib/paging";
 import {
   loadPartnerClaimPage,
+  loadPartnerCompanyProfile,
   PARTNER_CLAIMS_PAGE_SIZE,
 } from "@/lib/partner/queries";
 import { partnerMilestones } from "@/lib/partner/presentation";
@@ -25,10 +27,12 @@ export default async function PartnerPage({
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
   const raw = await searchParams;
-  const [identity, firstPass] = await Promise.all([
+  const [identity, company] = await Promise.all([
     partnerIdentity(),
-    loadPartnerClaimPage(0, PARTNER_CLAIMS_PAGE_SIZE - 1),
+    loadPartnerCompanyProfile(),
   ]);
+  if (!company) return <CompanyUnavailable identity={identity} />;
+  const firstPass = await loadPartnerClaimPage(0, PARTNER_CLAIMS_PAGE_SIZE - 1);
   const page = clampPage(
     parsePageNumber(firstParam(raw, "page")),
     firstPass.total,
@@ -50,9 +54,14 @@ export default async function PartnerPage({
       intro="Status, milestones and partner-safe updates for every claim your company sent to CMG. Settlement appears only after it is agreed."
       identity={identity}
     >
-      <PartnerNav />
+      <PartnerNav listHref={pageHref(page)} />
 
-      {result.summaries.length === 0 ? (
+      {result.summaries.length === 0 && result.total > 0 ? (
+        <PortalEmpty>
+          This page has no referrals.{" "}
+          <Link href="/partner" className="text-accent underline">See the latest referrals</Link>
+        </PortalEmpty>
+      ) : result.summaries.length === 0 ? (
         <PortalEmpty>
           No referrals on file yet. Use “Refer a claim” and it will appear here
           straight away while CMG reviews it.
@@ -90,7 +99,7 @@ export default async function PartnerPage({
                     </dl>
                   ) : null}
                   <Link
-                    href={`/partner/claims/${summary.claim_id}`}
+                    href={`/partner/claims/${summary.claim_id}${page > 1 ? `?page=${page}` : ""}`}
                     className="mt-4 inline-flex min-h-11 items-center text-sm font-medium text-accent no-underline hover:text-accent-300"
                   >
                     View claim and activity →

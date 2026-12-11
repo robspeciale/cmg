@@ -69,6 +69,10 @@ describe("adminESignState", () => {
     },
   );
 
+  it("a rejected intake with no signature request stays unrequested", () => {
+    expect(adminESignState(null, "rejected").key).toBe("not_started");
+  });
+
   it("does not call a manual request completed when the claim was rejected at lor_sent", () => {
     expect(adminESignState("manual_pending", "rejected").key).toBe("manual_pending");
   });

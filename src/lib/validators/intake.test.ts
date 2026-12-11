@@ -283,6 +283,16 @@ describe("intakeSchema — policy branch", () => {
 });
 
 describe("intakeSchema — loss branch", () => {
+  it.each(["2025-02-29", "2024-02-30", "2026-04-31", "2025-13-01"])(
+    "rejects an impossible date of loss %s",
+    (lossDate) => expect(errorFor({ ...valid, lossDate }, "lossDate")?.message).toBe("Enter a real date."),
+  );
+
+  it.each(["2024-02-29", "2025-02-28", "2026-04-30"])(
+    "accepts the last day of the month %s",
+    (lossDate) => expect(intakeSchema.parse({ ...valid, lossDate }).lossDate).toBe(lossDate),
+  );
+
   it("rejects a future date of loss", () => {
     const tomorrow = new Date(Date.now() + 2 * 86_400_000).toISOString().slice(0, 10);
     expect(errorFor({ ...valid, lossDate: tomorrow }, "lossDate")).toBeDefined();

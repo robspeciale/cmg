@@ -116,6 +116,7 @@ export const requirePortalClaim = cache(
       .eq("id", claimId)
       .maybeSingle();
 
+    if (error && error.code !== "42501") throw new Error("Claim details could not be loaded.");
     if (error || !data) notFound();
 
     return { session, claim: data as PortalClaim };
@@ -137,10 +138,11 @@ export const requirePortalClaim = cache(
  */
 export async function portalAdjusterName(claimId: string): Promise<string | null> {
   const supabase = await createClient();
-  const { data } = await supabase
+  const { data, error } = await supabase
     .rpc("portal_claim_contact", { p_claim_id: claimId })
     .maybeSingle();
 
+  if (error) throw new Error("Adjuster details could not be loaded.");
   if (!data) return null;
 
   const name = [data.first_name, data.last_name].filter(Boolean).join(" ").trim();
@@ -177,6 +179,7 @@ export type PortalProfile = {
   first_name: string | null;
   last_name: string | null;
   phone: string | null;
+  phone_preference_set: boolean;
 };
 
 export const portalProfile = cache(async (): Promise<PortalProfile | null> => {
@@ -185,7 +188,7 @@ export const portalProfile = cache(async (): Promise<PortalProfile | null> => {
 
   const { data } = await supabase
     .from("profiles")
-    .select("first_name, last_name, phone")
+    .select("first_name, last_name, phone, phone_preference_set")
     .eq("id", session.userId)
     .maybeSingle();
 

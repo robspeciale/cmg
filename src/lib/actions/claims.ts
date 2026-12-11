@@ -114,6 +114,14 @@ export async function advanceClaimStatus(
   if ("error" in loaded) return { ...loaded.error, values: typed };
   const { claim } = loaded;
 
+  if (claim.status === "new_intake") {
+    return {
+      status: "error",
+      message: "Open Intake to accept or decline this submission.",
+      values: typed,
+    };
+  }
+
   if (!isClaimStatus(requested)) {
     return { status: "error", message: "That is not a claim status.", values: typed };
   }
@@ -134,8 +142,8 @@ export async function advanceClaimStatus(
   /* The gate on the move that produces the letter, checked for the same reason
      the document gate below is: a Letter of Representation is addressed to an
      insurance carrier and cites a policy, and this claim may hold neither — a
-     partner referral is not asked for them (§6) and the accept form, which
-     collects them, is not the only way out of `new_intake`.
+     partner referral can arrive without them (§6). Older files may still
+     need those details before staff can send the letter.
 
      `StatusAdvance` already renders this move disabled with this sentence under
      it. That is a courtesy; this is the gate. The claim row was read through the
@@ -165,6 +173,7 @@ export async function advanceClaimStatus(
     .from("claims")
     .update({ status: requested })
     .eq("id", claimId)
+    .eq("status", claim.status)
     .select("id");
 
   if (error) {

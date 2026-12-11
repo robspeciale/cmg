@@ -129,7 +129,9 @@ export const loadClaimContext = cache(async function loadClaimContext(
     .eq("id", claimId)
     .maybeSingle();
 
-  if (error || !data || !isClaimStatus(data.status)) notFound();
+  if (error?.code === "42501") notFound();
+  if (error) throw new Error("Unable to load the claim.");
+  if (!data || !isClaimStatus(data.status)) notFound();
 
   const claim: ClaimDetail = {
     id: data.id,
@@ -263,19 +265,19 @@ export async function loadAdjusters(): Promise<AdjusterOption[]> {
   }));
 }
 
-export type PartnerOption = { id: string; name: string };
+export type PartnerOption = { id: string; name: string; default_fee_percent?: number | null };
 
 export async function loadPartnerCompanies(): Promise<PartnerOption[]> {
   const supabase = await createClient();
   const data = await collectPostgrestPages((from, to) =>
     supabase
       .from("partner_companies")
-      .select("id, name")
+      .select("id, name, default_fee_percent")
       .eq("status", "active")
       .order("name", { ascending: true })
       .order("id", { ascending: true })
       .range(from, to),
   );
 
-  return data.map((row) => ({ id: row.id, name: row.name }));
+  return data;
 }

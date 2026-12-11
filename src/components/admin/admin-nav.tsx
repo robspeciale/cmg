@@ -6,23 +6,9 @@ import { useEffect, useRef } from "react";
 import { cx } from "@/lib/cx";
 import { isAdminRouteActive, type AdminNavItem } from "./nav";
 
-export type NavCounts = { intake: number; leads: number };
+export type NavCounts = { intake: number | null; leads: number | null };
 
-/**
- * A horizontal rail rather than a sidebar, and that is a decision rather than a
- * default. The workspace has eight destinations, not thirty, so the depth a
- * sidebar buys is depth this IA does not have — while the content is
- * table-shaped and genuinely wide: reference, homeowner, property, status,
- * adjuster, partner and last-touched are seven columns an adjuster reads
- * together. A 240px rail would take the property address, which is how a file
- * is recognised at a glance. The horizontal bar costs 48px of height once.
- *
- * Active state is a 2px accent rule sitting *on* the container's hairline, so
- * the marker reads as part of the page's structure rather than as a badge
- * stuck to a link. It scrolls horizontally on a phone and never wraps: a nav
- * that reflows to two rows moves every item the moment a badge count changes
- * from 9 to 10.
- */
+/** Keep every staff section accessible on a phone without sideways scrolling. */
 export function AdminNav({
   items,
   counts,
@@ -42,13 +28,7 @@ export function AdminNav({
     router.refresh();
   }, [pathname, router]);
 
-  // The rail is 733px of items in a 390px phone. Left alone it opens at
-  // scrollLeft 0, so on Partners, Staff, Audit and Settings the marked item sat
-  // off-screen and the visible run carried no marker at all — the rail asserted
-  // you were on none of the pages it was showing. Bringing the current item into
-  // view is the half that matters; aligning it to the leading edge avoids the
-  // accidental-looking half labels produced by centering it on narrow screens.
-  // The trailing edge fade below still says there is more.
+  // Keep the active link visible when the horizontal menu is constrained.
   useEffect(() => {
     rail.current
       ?.querySelector('[aria-current="page"]')
@@ -60,9 +40,26 @@ export function AdminNav({
       aria-label="Workspace"
       className="border-b border-ink/10 bg-canvas/82 backdrop-blur-[14px]"
     >
+      <label className="flex items-center gap-3 px-4 py-2 text-sm lg:hidden">
+        All sections
+        <select
+          className="min-h-11 min-w-0 flex-1 rounded-md border border-ink/20 bg-canvas px-3 text-base"
+          value={items.find((item) => isAdminRouteActive(pathname, item.href))?.href ?? ""}
+          onChange={(event) => router.push(event.target.value)}
+        >
+          {items.map((item) => {
+            const count = item.badge ? counts[item.badge] : null;
+            return (
+              <option key={item.href} value={item.href}>
+                {item.label}{count === null ? "" : ` (${count})`}
+              </option>
+            );
+          })}
+        </select>
+      </label>
       <div
         ref={rail}
-        className="scroll-x-edged mx-auto w-full max-w-[1440px] px-[clamp(16px,3vw,40px)] [--panel-fill:var(--color-canvas)] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+        className="scroll-x-edged mx-auto max-lg:hidden w-full max-w-[1440px] px-[clamp(16px,3vw,40px)] [--panel-fill:var(--color-canvas)] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
       >
         <ul className="flex min-w-max items-stretch gap-1">
           {items.map((item) => {
@@ -90,7 +87,7 @@ export function AdminNav({
                   )}
                 >
                   {item.label}
-                  {item.badge ? <NavCount count={count} tone={item.badge} /> : null}
+                  {item.badge && count !== null ? <NavCount count={count} tone={item.badge} /> : null}
                   <NavPending />
                 </Link>
               </li>

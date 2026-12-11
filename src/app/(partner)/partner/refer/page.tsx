@@ -2,6 +2,8 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { PortalShell } from "@/components/auth/portal-shell";
 import { PartnerNav } from "@/components/partner/partner-nav";
+import { CompanyUnavailable } from "@/components/partner/company-unavailable";
+import { loadPartnerCompanyProfile } from "@/lib/partner/queries";
 import { ReferralForm } from "@/components/portal/referral-form";
 import { partnerIdentity } from "@/lib/portal/partner-identity";
 
@@ -21,7 +23,8 @@ export const metadata: Metadata = {
  * person two different things.
  */
 export default async function PartnerReferPage() {
-  const identity = await partnerIdentity();
+  const [identity, company] = await Promise.all([partnerIdentity(), loadPartnerCompanyProfile()]);
+  if (!company) return <CompanyUnavailable identity={identity} />;
 
   return (
     <PortalShell
@@ -40,6 +43,7 @@ export default async function PartnerReferPage() {
         </Link>
       </p>
 
+      <p className="mb-4">Referring on behalf of <strong>{company.name}</strong>.</p>
       <ReferralForm />
     </PortalShell>
   );

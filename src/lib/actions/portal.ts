@@ -5,6 +5,7 @@ import { revalidatePath } from "next/cache";
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { writeAudit } from "@/lib/audit";
+import { endSession } from "@/lib/auth/end-session";
 import { isLeakedPassword } from "@/lib/auth/leaked-password";
 import { requireRole } from "@/lib/authz";
 import { notifyStaffOfQuestion } from "@/lib/claims/notify";
@@ -140,8 +141,9 @@ export async function askQuestion(
      sentence rather than replacing it. */
   const warning = await notifyStaffOfQuestion({
     claimId: claim,
+    authorId: session.userId,
     question: parsed.data.body,
-  });
+  }).catch(() => "We could not confirm the alert to CMG. Call the office if you need a quick answer.");
 
   revalidatePath(`/portal/claims/${claim}/activity`);
   return {
@@ -157,12 +159,13 @@ export async function updateProfile(
   formData: FormData,
 ): Promise<FormState> {
   const session = await requireRole("customer");
-  const typed = submittedValues(formData, ["firstName", "lastName", "phone"]);
+  const typed = submittedValues(formData, ["firstName", "lastName", "phone", "contact"]);
 
   const parsed = profileSchema.safeParse({
     firstName: formData.get("firstName") ?? "",
     lastName: formData.get("lastName") ?? "",
-    phone: formData.get("phone") ?? "",
+    phone: typed.contact === "email" || typed.contact === "keep" ? "" : formData.get("phone") ?? "",
+    contact: typed.contact,
   });
 
   if (!parsed.success) return invalid(fieldErrorsFrom(parsed.error), typed);
@@ -173,12 +176,14 @@ export async function updateProfile(
      is_active underneath it. So the `.eq()` here is a narrowing of the caller's
      own row rather than the thing that makes this safe — a missing `.eq()`
      would be refused by the policy, not granted by it. */
+  // Saving a name alone must not turn an unset profile number into a request to stop calls.
+  const changeContact = parsed.data.contact === "email" || parsed.data.phone !== null;
   const { data, error } = await supabase
     .from("profiles")
     .update({
       first_name: parsed.data.firstName,
       last_name: parsed.data.lastName,
-      phone: parsed.data.phone,
+      ...(changeContact ? { phone: parsed.data.phone, phone_preference_set: true } : {}),
     })
     .eq("id", session.userId)
     .select("id");
@@ -193,7 +198,14 @@ export async function updateProfile(
   }
 
   revalidatePath("/portal", "layout");
-  return { status: "success", message: "Saved." };
+  return {
+    status: "success",
+    message: !changeContact
+      ? "Saved. Your contact preference has not changed."
+      : parsed.data.phone === null
+        ? "Saved. CMG will use email only for all your linked claims."
+        : "Saved. CMG can call this number for all your linked claims.",
+  };
 }
 
 /**
@@ -282,13 +294,7 @@ export async function changePassword(
 
   // Revoke refresh tokens on every device. Existing access tokens can remain
   // valid until expiry; the sign-in notice must not promise immediate removal.
-  let signedOut = false;
-  try {
-    const { error: signOutError } = await supabase.auth.signOut({ scope: "global" });
-    signedOut = !signOutError;
-  } catch {
-    // A transport failure must not report an unchanged password or return secrets.
-  }
+  const signedOut = await endSession(supabase);
 
   // Audit is best-effort and must not prevent the security action or its redirect.
   try {
@@ -305,7 +311,6 @@ export async function changePassword(
   }
 
   if (!signedOut) {
-    console.error("[portal] global sign-out failed after password change");
     return {
       status: "error",
       message:

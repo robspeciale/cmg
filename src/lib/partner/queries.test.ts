@@ -14,7 +14,7 @@ vi.mock("next/navigation", () => ({ notFound: stub.notFound }));
 vi.mock("@/lib/authz", () => ({ requireRole: stub.requireRole }));
 vi.mock("@/lib/supabase/server", () => ({ createClient: stub.createClient }));
 
-const { loadPartnerClaim, requirePartnerClaim } = await import("./queries");
+const { loadPartnerClaim, loadPartnerClaimPage, requirePartnerClaim } = await import("./queries");
 
 const claimId = "20000000-0000-4000-a000-000000000001";
 const summary = { claim_id: claimId, claim_ref: "CMG-2026-0005" };
@@ -39,6 +39,19 @@ beforeEach(() => {
 });
 
 describe("partner claim reads", () => {
+  it.each([{ data: null, count: 2 }, { data: [], count: null }])(
+    "refuses an incomplete referral page instead of displaying an empty list",
+    async (result) => {
+      const query = {
+        select: vi.fn().mockReturnThis(),
+        order: vi.fn().mockReturnThis(),
+        range: vi.fn().mockResolvedValue(result),
+      };
+      stub.createClient.mockResolvedValue({ from: () => query });
+      await expect(loadPartnerClaimPage(0, 23)).rejects.toThrow("Partner claims could not be loaded.");
+    },
+  );
+
   it("checks the partner role before rejecting an invalid UUID without querying", async () => {
     await expect(loadPartnerClaim("not-a-uuid")).resolves.toBeNull();
 

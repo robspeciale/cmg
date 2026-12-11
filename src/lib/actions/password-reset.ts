@@ -4,6 +4,7 @@ import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { after } from "next/server";
 import { writeAudit } from "@/lib/audit";
+import { endSession } from "@/lib/auth/end-session";
 import { isLeakedPassword } from "@/lib/auth/leaked-password";
 import { deliverPasswordReset } from "@/lib/auth/password-reset-delivery";
 import { getRecoverySession, RECOVERY_EXPIRED_PATH } from "@/lib/auth/recovery";
@@ -91,6 +92,7 @@ export async function requestPasswordReset(
 
 type ResetOutcome =
   | { kind: "done" }
+  | { kind: "sign_out_failed" }
   | { kind: "expired" }
   | { kind: "failed"; state: FormState };
 
@@ -180,24 +182,22 @@ async function resetPasswordInner(formData: FormData): Promise<ResetOutcome> {
     return failed({ status: "error", message: GENERIC_ERROR });
   }
 
-  await writeAudit(admin, {
-    actorId: recovery.userId,
-    action: "auth.password_reset_completed",
-    entity: "auth",
-    entityId: recovery.userId,
-    meta: { mfa_step_up: steppedUp },
-    ip,
-  });
-
-  /* Global, so every other session on the account ends with the old password —
-     including one an attacker may hold. The next sign-in starts from the new
-     password at aal1, and `/admin` still demands the second factor. */
-  const { error: signOutError } = await supabase.auth.signOut({ scope: "global" });
-  if (signOutError) {
-    console.error("[password-reset] global sign-out failed", signOutError.code ?? "unknown");
+  // The password has changed. An audit transport failure must not prevent revocation.
+  const ended = await endSession(supabase);
+  try {
+    await writeAudit(admin, {
+      actorId: recovery.userId,
+      action: "auth.password_reset_completed",
+      entity: "auth",
+      entityId: recovery.userId,
+      meta: { mfa_step_up: steppedUp, sign_out_confirmed: ended },
+      ip,
+    });
+  } catch {
+    console.error("[password-reset] completion audit failed");
   }
 
-  return { kind: "done" };
+  return ended ? { kind: "done" } : { kind: "sign_out_failed" };
 }
 
 /**
@@ -214,5 +214,6 @@ export async function resetPassword(
 
   if (outcome.kind === "failed") return outcome.state;
   if (outcome.kind === "expired") redirect(RECOVERY_EXPIRED_PATH);
+  if (outcome.kind === "sign_out_failed") redirect("/login?notice=reset-sign-out-failed");
   redirect("/login?notice=password-reset");
 }

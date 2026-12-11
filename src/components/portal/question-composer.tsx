@@ -1,6 +1,6 @@
 "use client";
 
-import { useActionState } from "react";
+import { useActionState, useEffect, useRef } from "react";
 import { TextAreaField } from "@/components/forms/controls";
 import { askQuestion } from "@/lib/actions/portal";
 import { idleState, resilient } from "@/lib/actions/types";
@@ -26,9 +26,17 @@ import { FormFeedback, SubmitButton } from "./form-controls";
  */
 export function QuestionComposer({ claimId }: { claimId: string }) {
   const [state, formAction] = useActionState(resilient(askQuestion), idleState);
+  const form = useRef<HTMLFormElement>(null);
+
+  useEffect(() => {
+    if (window.location.hash !== "#ask-question") return;
+    const input = form.current?.querySelector("textarea");
+    input?.focus({ preventScroll: true });
+    input?.scrollIntoView({ block: "center" });
+  }, [claimId]);
 
   return (
-    <form action={formAction} noValidate>
+    <form id="ask-question" ref={form} action={formAction} noValidate className="scroll-mt-44">
       <input type="hidden" name="claimId" value={claimId} />
 
       <TextAreaField
@@ -40,7 +48,7 @@ export function QuestionComposer({ claimId }: { claimId: string }) {
         defaultValue={state.values?.body ?? ""}
         error={state.fieldErrors?.body}
         placeholder="Ask us anything about your claim — what a letter means, when someone is coming, what we need from you."
-        hint="Your adjuster answers here, and we email you when they do."
+        hint="CMG and all homeowners on this claim can read your question. We email you when CMG replies."
       />
 
       <div className="mt-[16px]">

@@ -3,7 +3,7 @@
 import { useActionState } from "react";
 import { issueClaimantInvite } from "@/lib/actions/invite";
 import { idleInviteIssueState, resilient } from "@/lib/actions/types";
-import { ActionFeedback, SubmitButton } from "./form-controls";
+import { ActionFeedback, AdminInput, AdminLabel, SubmitButton } from "./form-controls";
 
 /**
  * Re-issuing supersedes an unreserved link. Once acceptance is in progress the
@@ -13,6 +13,8 @@ import { ActionFeedback, SubmitButton } from "./form-controls";
 export function ClaimantInvite({
   claimantId,
   hasAccount,
+  portalActive,
+  isOwner,
   hasPendingInvite,
   acceptanceInProgress,
   canInvite,
@@ -20,6 +22,8 @@ export function ClaimantInvite({
 }: {
   claimantId: string;
   hasAccount: boolean;
+  portalActive: boolean;
+  isOwner: boolean;
   hasPendingInvite: boolean;
   acceptanceInProgress: boolean;
   canInvite: boolean;
@@ -33,7 +37,9 @@ export function ClaimantInvite({
 
   if (hasAccount) {
     return (
-      <span className="text-[12px] leading-[1.4] text-ink/58">Portal active</span>
+      <span className="text-[12px] leading-[1.4] text-ink/58">
+        {portalActive ? "Portal active" : "Homeowner access unavailable. Ask the owner to review this account."}
+      </span>
     );
   }
 
@@ -62,6 +68,11 @@ export function ClaimantInvite({
 
   return (
     <div className="min-w-0">
+      {hasPendingInvite && !acceptanceInProgress ? (
+        <p className="mb-2 max-w-[38ch] text-[12px] text-ink/72">
+          Sending another invitation will cancel the current link.
+        </p>
+      ) : null}
       <form action={formAction}>
         <input type="hidden" name="claimantId" value={claimantId} />
         <SubmitButton
@@ -76,6 +87,32 @@ export function ClaimantInvite({
               : "Send invite"}
         </SubmitButton>
       </form>
+
+      {isOwner && !acceptanceInProgress ? (
+        <details className="mt-2 max-w-[38ch] text-[13px]">
+          <summary className="cursor-pointer text-accent">Correct the email address</summary>
+          <form action={formAction} className="mt-3 grid gap-3">
+            <input type="hidden" name="claimantId" value={claimantId} />
+            <div>
+              <AdminLabel htmlFor={`email-${claimantId}`}>New homeowner email</AdminLabel>
+              <AdminInput
+                id={`email-${claimantId}`}
+                name="alternateEmail"
+                type="email"
+                autoComplete="off"
+                required
+              />
+            </div>
+            <label>
+              <input type="checkbox" name="verifiedEmail" value="yes" required />{" "}
+              I verified this address with the homeowner.
+            </label>
+            <SubmitButton variant="secondary" pendingLabel="Sending…">
+              Update email and send invite
+            </SubmitButton>
+          </form>
+        </details>
+      ) : null}
 
       {acceptanceInProgress ? (
         <p className="mt-[6px] max-w-[38ch] text-[11.5px] leading-[1.5] text-ink/58">

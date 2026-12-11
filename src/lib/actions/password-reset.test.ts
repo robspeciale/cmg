@@ -345,7 +345,7 @@ describe("resetPassword", () => {
       expect.objectContaining({
         actor_id: "user-1",
         action: "auth.password_reset_completed",
-        meta: { mfa_step_up: false },
+        meta: { mfa_step_up: false, sign_out_confirmed: true },
       }),
     ]);
     // The update happens before the sign-out, never after it.
@@ -458,12 +458,18 @@ describe("resetPassword", () => {
     expect(state.fieldErrors?.password).toMatch(/not already using/);
   });
 
-  it("still sends the person to sign in when the global sign-out fails", async () => {
-    stub.signOut.mockResolvedValue({ error: { code: "unexpected_failure" } });
+  it.each(["returned", "thrown"])("offers retry after a %s sign-out failure", async (kind) => {
+    if (kind === "returned") stub.signOut.mockResolvedValue({ error: { code: "unexpected_failure" } });
+    else stub.signOut.mockRejectedValue(new Error("private error"));
 
     await expect(resetPassword(idleState, resetForm())).rejects.toThrow(
-      "redirect:/login?notice=password-reset",
+      "redirect:/login?notice=reset-sign-out-failed",
     );
+    expect(stub.auditInserts.at(-1)).toMatchObject({
+      action: "auth.password_reset_completed",
+      meta: { sign_out_confirmed: false },
+    });
+    expect(stub.updateUser).toHaveBeenCalledOnce();
   });
 
   describe("with a verified TOTP factor (recovery sessions are aal1)", () => {

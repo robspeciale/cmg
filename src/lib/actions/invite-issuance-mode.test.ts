@@ -31,6 +31,7 @@ const stub = vi.hoisted(() => {
 
   return {
     OWNER_ID,
+    pending: [] as { id: string; email: string; role: string }[],
     session: { userId: OWNER_ID, email: "owner@cmg.test", aal: "aal2", role: "owner" },
     claimant: {
       id: "60000000-0000-4000-a000-000000000002",
@@ -46,6 +47,7 @@ const stub = vi.hoisted(() => {
       name: "Summit Exteriors LLC",
       status: "active" as const,
     },
+    correction: vi.fn(async () => ({ error: null })),
     issueInvite: vi.fn(async () => ({
       ok: true as const,
       queued: false,
@@ -55,6 +57,9 @@ const stub = vi.hoisted(() => {
 });
 
 vi.mock("server-only", () => ({}));
+vi.mock("@/lib/admin/staff", () => ({
+  loadPendingStaffInvites: async () => stub.pending,
+}));
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 vi.mock("next/headers", () => ({ headers: vi.fn(async () => new Headers()) }));
 vi.mock("next/navigation", () => ({
@@ -85,6 +90,7 @@ vi.mock("@/lib/authz", () => ({
 }));
 vi.mock("@/lib/supabase/server", () => ({
   createClient: vi.fn(async () => ({
+    rpc: stub.correction,
     from: (table: string) => ({
       select: () => ({
         eq: () => ({
@@ -134,6 +140,7 @@ const CASES = [
 
 beforeEach(() => {
   vi.clearAllMocks();
+  stub.pending = [];
   stub.issueInvite.mockResolvedValue({
     ok: true,
     queued: false,
@@ -145,6 +152,44 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.unstubAllEnvs();
+});
+
+describe("staff invite replacement", () => {
+  beforeEach(() => {
+    vi.stubEnv("SITE_MODE", "platform");
+    stub.pending = [
+      { id: "link-b", email: "Sam@cmgpropertysolutions.net", role: "assistant" },
+      { id: "link-a", email: "sam@cmgpropertysolutions.net", role: "adjuster" },
+      { id: "other", email: "other@example.com", role: "assistant" },
+    ];
+  });
+
+  it.each(["", "link-b", "expired"])("blocks missing or stale approval %s", async (token) => {
+    const form = staffForm();
+    form.set("replaceStaffInvites", token);
+    const result = await inviteStaff(idleInviteIssueState, form);
+    expect(result.status).toBe("error");
+    expect(result.values?.role).toBe("adjuster");
+    expect(stub.issueInvite).not.toHaveBeenCalled();
+  });
+
+  it("allows replacement after the owner confirms all pending links", async () => {
+    const form = staffForm();
+    form.set("replaceStaffInvites", "link-a,link-b");
+    form.set("role", "assistant");
+    const result = await inviteStaff(idleInviteIssueState, form);
+    expect(result.status).toBe("success");
+    expect(stub.issueInvite).toHaveBeenCalledWith(expect.objectContaining({ role: "assistant" }));
+  });
+
+  it("explains an existing role conflict without claiming delivery", async () => {
+    stub.pending = [];
+    stub.issueInvite.mockResolvedValueOnce({ ok: false, reason: "role_conflict" } as never);
+    const result = await inviteStaff(idleInviteIssueState, staffForm());
+    expect(result.status).toBe("error");
+    expect(result.message).toContain("different account role");
+    expect(result.manualLink).toBeUndefined();
+  });
 });
 
 describe.each(CASES)("%s and the /invite surface", (_name, run) => {
@@ -185,6 +230,21 @@ describe("issueClaimantInvite and the Claimants tab", () => {
       `/admin/claims/${stub.claimant.claim_id}`,
       "layout",
     );
+  });
+
+  it("requires the owner to verify a new address before issuing", async () => {
+    vi.stubEnv("SITE_MODE", "platform");
+    const form = claimantForm();
+    form.set("alternateEmail", "new@example.test");
+    expect((await issueClaimantInvite(idleInviteIssueState, form)).status).toBe("error");
+    expect(stub.correction).not.toHaveBeenCalled();
+    expect(stub.issueInvite).not.toHaveBeenCalled();
+    form.set("verifiedEmail", "yes");
+    expect((await issueClaimantInvite(idleInviteIssueState, form)).status).toBe("success");
+    expect(stub.correction).toHaveBeenCalledWith("correct_unlinked_email", {
+      p_claimant_id: stub.claimant.id, p_previous: stub.claimant.email, p_email: "new@example.test",
+    });
+    expect(stub.issueInvite).toHaveBeenCalledWith(expect.objectContaining({ email: "new@example.test" }));
   });
 
   it("revalidates nothing when issuance fails", async () => {

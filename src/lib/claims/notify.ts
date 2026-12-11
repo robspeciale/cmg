@@ -80,16 +80,18 @@ export async function enqueueNotifications(entries: OutboxEntry[]): Promise<bool
  */
 export async function notifyStaffOfQuestion(input: {
   claimId: string;
+  authorId: string;
   question: string;
 }): Promise<string | null> {
   const admin = createAdminClient();
 
-  const { data: claim } = await admin
+  const { data: claim, error } = await admin
     .from("claims")
     .select("claim_ref, assigned_adjuster_id")
     .eq("id", input.claimId)
     .maybeSingle();
 
+  if (error) return "Your question was posted, but the alert to CMG could not be queued.";
   if (!claim) return null;
 
   const [{ data: claimant }, { data: adjuster }] = await Promise.all([
@@ -97,7 +99,7 @@ export async function notifyStaffOfQuestion(input: {
       .from("claimants")
       .select("first_name, last_name")
       .eq("claim_id", input.claimId)
-      .eq("is_primary", true)
+      .eq("user_id", input.authorId)
       .maybeSingle(),
     claim.assigned_adjuster_id
       ? admin
@@ -145,24 +147,32 @@ export async function notifyStaffOfQuestion(input: {
 export async function notifyCustomerOfReply(input: {
   claimId: string;
   body: string;
+  /** General notes omit this. A missing author on a targeted reply must never default to the primary. */
+  authorId?: string | null;
 }): Promise<string | null> {
+  const noRecipient = "The entry was posted, but we could not confirm who should receive the email.";
+  if (input.authorId === null) return noRecipient;
   const admin = createAdminClient();
 
-  const { data: claim } = await admin
+  const { data: claim, error: claimError } = await admin
     .from("claims")
     .select("claim_ref")
     .eq("id", input.claimId)
     .maybeSingle();
 
+  if (claimError || (!claim && input.authorId !== undefined)) return noRecipient;
   if (!claim) return null;
 
-  const { data: claimant } = await admin
+  const query = admin
     .from("claimants")
     .select("first_name, email")
-    .eq("claim_id", input.claimId)
-    .eq("is_primary", true)
-    .maybeSingle();
+    .eq("claim_id", input.claimId);
+  const { data: claimant, error } = await (input.authorId === undefined
+    ? query.eq("is_primary", true)
+    : query.eq("user_id", input.authorId)
+  ).maybeSingle();
 
+  if (error || (!claimant && input.authorId !== undefined)) return noRecipient;
   if (!claimant) return null;
 
   const ok = await enqueueNotifications([

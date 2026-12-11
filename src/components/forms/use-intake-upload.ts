@@ -1,11 +1,13 @@
 "use client";
 
-import { startTransition, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { startTransition, useEffect, useRef, useState } from "react";
 import { finalizeIntakeUpload, submitIntake } from "@/lib/actions/intake";
 import { idleState, type FormState } from "@/lib/actions/types";
 import type { IntakeFinalizeState, IntakeUploadSession } from "@/lib/intake/upload-types";
 import { MAX_FILES } from "@/lib/validators/files";
 import { intakeStartData, intakeUploadsMatchFiles, uploadIntakeFile } from "./intake-upload-client";
+import { publicFormProblem } from "./public-form-check";
+import { useFormReady } from "./use-form-ready";
 
 type Phase = "idle" | "preparing" | "uploading" | "finalizing";
 type Attempt = { session: IntakeUploadSession; files: File[]; uploaded: Set<number> };
@@ -17,12 +19,9 @@ const RETRY_ERROR =
 const RESTART_ERROR =
   "This upload session has ended. Your form and selected files remain here. Check the details and submit again.";
 
-const subscribeToHydration = () => () => {};
-const clientReady = () => true;
-const serverReady = () => false;
 
 export function useIntakeUpload() {
-  const ready = useSyncExternalStore(subscribeToHydration, clientReady, serverReady);
+  const ready = useFormReady();
   const [state, setState] = useState<FormState>(idleState);
   const [phase, setPhase] = useState<Phase>("idle");
   const [locked, setLocked] = useState(false);
@@ -127,6 +126,13 @@ export function useIntakeUpload() {
       setState({ status: "error", fieldErrors: { documents: prepared.message } });
       return;
     }
+    if (prepared) {
+      const problem = publicFormProblem(form, prepared.payload);
+      if (problem) {
+        setState(problem);
+        return;
+      }
+    }
 
     inFlight.current = true;
     setState(idleState);
@@ -182,6 +188,6 @@ export function useIntakeUpload() {
 
   return {
     state, pending, locked, ready, turnstileReset, buttonLabel, progressMessage,
-    selectFiles, submit,
+    selectFiles, submit, clearReferralError: () => setState(idleState),
   };
 }

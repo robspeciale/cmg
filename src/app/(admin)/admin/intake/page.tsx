@@ -1,12 +1,16 @@
+import Link from "next/link";
 import type { Metadata } from "next";
 import { EmptyState, PageHeader, Panel } from "@/components/admin/admin-shell";
 import { Fact, FactList } from "@/components/admin/data-table";
+import { FEE_PERCENT_DEFAULT } from "@/lib/settings/config";
+import { isSurfaceOpen } from "@/lib/site-mode";
 import { IntakeActions } from "@/components/admin/intake-actions";
 import { ListPager } from "@/components/admin/list-pager";
 import { ClaimRef } from "@/components/admin/status-pill";
 import { pageCursors } from "@/lib/admin/audit-range";
 import {
   firstParam,
+  isUuid,
   formatTimeCursor,
   pageSlice,
   parseTimeCursor,
@@ -57,8 +61,10 @@ export default async function IntakeQueuePage({
   const raw = await searchParams;
   const supabase = await createClient();
 
-  const forward = parseTimeCursor(firstParam(raw, "next"));
-  const backward = forward ? null : parseTimeCursor(firstParam(raw, "prev"));
+  const selectedId = firstParam(raw, "claim");
+  const focused = selectedId && isUuid(selectedId) ? selectedId : null;
+  const forward = focused ? null : parseTimeCursor(firstParam(raw, "next"));
+  const backward = focused || forward ? null : parseTimeCursor(firstParam(raw, "prev"));
   const cursor = forward ?? backward;
   const reversed = backward !== null;
 
@@ -67,17 +73,19 @@ export default async function IntakeQueuePage({
     .select(
       `id, claim_ref, created_at, assigned_adjuster_id, partner_company_id,
        property_street, property_street2, property_city, property_state, property_zip,
-       carrier, policy_number, carrier_tenure, prior_roof_claim, prior_outcome,
+       carrier, policy_number, carrier_tenure, lor_contract_type, prior_roof_claim, prior_outcome,
        loss_date, loss_time, cause, description,
        requested_adjuster, referrer_name, referrer_email,
        contractor_name, contractor_company, contractor_phone, contractor_email,
-       intake_referrer:partner_companies!claims_intake_referral_partner_id_fkey(id, name)`,
+       financials:claim_financials(fee_percent),
+       intake_referrer:partner_companies!claims_intake_referral_partner_id_fkey(id, name, default_fee_percent)`,
     )
     .eq("status", "new_intake")
     .order("created_at", { ascending: reversed })
     .order("id", { ascending: reversed })
     .limit(PAGE_SIZE + 1);
 
+  if (focused) queueQuery = queueQuery.eq("id", focused);
   if (cursor) {
     queueQuery = queueQuery.or(timeKeysetClause(reversed ? "asc" : "desc", cursor));
   }
@@ -94,10 +102,13 @@ export default async function IntakeQueuePage({
     loadPartnerCompanies(),
   ]);
 
-  const page = pageSlice(queue.data ?? [], PAGE_SIZE, reversed);
+  if (queue.error || !queue.data || count.error || count.count === null) {
+    throw new Error("Could not load intake.");
+  }
+  const page = pageSlice(queue.data, PAGE_SIZE, reversed);
   const claims = page.rows;
   const claimantRows = await loadClaimantSummaries(claims.map((claim) => claim.id));
-  const total = count.count ?? claims.length;
+  const total = focused ? claims.length : count.count;
 
   const { olderThan: nextCursor, newerThan: prevCursor } = pageCursors({
     ids: claims.map((claim) => formatTimeCursor(timeCursorFrom(claim))),
@@ -117,11 +128,15 @@ export default async function IntakeQueuePage({
         lede="Submissions from the public claim form, newest first. Accepting assigns an adjuster, moves the claim to under review and invites the homeowner to their portal. Declining archives it and sends nothing."
       />
 
+      {focused ? (
+        <Link href="/admin/intake" className="tap-block mb-4 text-accent underline">
+          View all waiting submissions ({count.count})
+        </Link>
+      ) : null}
       {claims.length === 0 ? (
         <Panel>
-          <EmptyState headline="The queue is clear.">
-            New submissions from /file-a-claim arrive here within seconds of being
-            sent.
+          <EmptyState headline={focused ? "This submission is no longer waiting." : "The queue is clear."}>
+            {focused ? "Check Claims for its latest status." : "New submissions appear here after the homeowner or partner submits them."}
           </EmptyState>
         </Panel>
       ) : (
@@ -292,7 +307,18 @@ export default async function IntakeQueuePage({
                   referrerName={claim.referrer_name}
                   intakeReferralPartnerId={claim.intake_referrer?.id ?? null}
                   portalPartnerId={claim.partner_company_id}
-                  needsPolicyDetails={claim.carrier === null}
+                  review={can.isOwner ? {
+                    primary: primary && { first_name: primary.first_name, last_name: primary.last_name, email: primary.email },
+                    policy: {
+                      carrier: claim.carrier, policyNumber: claim.policy_number,
+                      carrierTenure: claim.carrier_tenure, lorContractType: claim.lor_contract_type,
+                    },
+                    standardFee: FEE_PERCENT_DEFAULT,
+                    saved: claim.financials,
+                    linkedVendor: claim.intake_referrer,
+                    invitesOpen: isSurfaceOpen("/invite"),
+                  } : undefined}
+                  needsPolicyDetails={claim.partner_company_id !== null || claim.carrier === null}
                   canAccept={can.canManage}
                   canLinkPartner={can.isOwner}
                 />

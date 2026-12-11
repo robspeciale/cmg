@@ -93,7 +93,7 @@ export default async function StaffPage({
         className="mb-[clamp(14px,1.6vw,20px)]"
       >
         {inviteOpen ? (
-          <StaffInviteForm />
+          <StaffInviteForm pending={pendingInvites} />
         ) : (
           /* `inviteStaff` would refuse this every time in `staff` mode — its
              token points at `/invite`, which is closed — and it is, today,
@@ -179,6 +179,7 @@ export default async function StaffPage({
                     <AccessState isActive={member.isActive} />
                     <StaffActiveForm
                       staffId={member.id}
+                      assignedClaims={member.assignedClaims}
                       name={member.name}
                       isActive={member.isActive}
                       isSelf={isSelf}
@@ -244,8 +245,8 @@ export default async function StaffPage({
       >
         {pendingInvites.length === 0 ? (
           <EmptyState headline="No invitations are outstanding.">
-            An invitation is live for 72 hours and works once. Sending a new one
-            to the same address cancels the previous link.
+            An invitation is live for 72 hours and works once. When you confirm a replacement,
+            earlier staff links for that email stop working.
           </EmptyState>
         ) : (
           <ul className="divide-y divide-ink/8">

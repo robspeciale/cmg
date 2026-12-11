@@ -33,9 +33,11 @@ vi.mock("@/lib/email/outbox", () => ({
 }));
 
 /** A chainable `.eq().eq().maybeSingle()` fake, matching every read in notify.ts. */
+const filters = vi.fn();
+
 function chain(result: { data: unknown; error?: unknown }) {
   const node = {
-    eq: () => node,
+    eq: (key: string, value: unknown) => { filters(key, value); return node; },
     maybeSingle: async () => ({ error: null, ...result }),
   };
   return node;
@@ -43,6 +45,7 @@ function chain(result: { data: unknown; error?: unknown }) {
 
 type FakeAdminConfig = {
   claim?: Record<string, unknown> | null;
+  claimError?: { message: string };
   claimant?: Record<string, unknown> | null;
   adjuster?: Record<string, unknown> | null;
   company?: Record<string, unknown> | null;
@@ -55,7 +58,7 @@ const inserted = vi.fn();
 function fakeAdmin(config: FakeAdminConfig) {
   return {
     from: (table: string) => {
-      if (table === "claims") return { select: () => chain({ data: config.claim ?? null }) };
+      if (table === "claims") return { select: () => chain({ data: config.claim ?? null, error: config.claimError }) };
       if (table === "claimants") return { select: () => chain({ data: config.claimant ?? null }) };
       if (table === "profiles") return { select: () => chain({ data: config.adjuster ?? null }) };
       if (table === "partner_companies") return { select: () => chain({ data: config.company ?? null }) };
@@ -107,10 +110,17 @@ describe("portalUrl / partnerPortalUrl — derived from NEXT_PUBLIC_SITE_URL", (
 });
 
 describe("notifyStaffOfQuestion", () => {
+  it("warns the homeowner when the claim lookup failed after posting", async () => {
+    createAdminClient.mockReturnValue(fakeAdmin({ claimError: { message: "private error" } }));
+    const warning = await notifyStaffOfQuestion({ claimId: "c1", authorId: "second", question: "Any update?" });
+    expect(warning).toBe("Your question was posted, but the alert to CMG could not be queued.");
+    expect(inserted).not.toHaveBeenCalled();
+  });
+
   it("returns null and enqueues nothing when the claim cannot be found", async () => {
     createAdminClient.mockReturnValue(fakeAdmin({ claim: null }));
 
-    const warning = await notifyStaffOfQuestion({ claimId: "c1", question: "Is my roof covered?" });
+    const warning = await notifyStaffOfQuestion({ claimId: "c1", authorId: "second", question: "Is my roof covered?" });
 
     expect(warning).toBeNull();
     expect(inserted).not.toHaveBeenCalled();
@@ -125,8 +135,11 @@ describe("notifyStaffOfQuestion", () => {
       }),
     );
 
-    const warning = await notifyStaffOfQuestion({ claimId: "c1", question: "Is my roof covered?" });
+    const warning = await notifyStaffOfQuestion({ claimId: "c1", authorId: "second", question: "Is my roof covered?" });
 
+    expect(filters).toHaveBeenCalledWith("claim_id", "c1");
+    expect(filters).toHaveBeenCalledWith("user_id", "second");
+    expect(filters).not.toHaveBeenCalledWith("is_primary", true);
     expect(warning).toBeNull();
     expect(inserted).toHaveBeenCalledWith([
       expect.objectContaining({
@@ -150,7 +163,7 @@ describe("notifyStaffOfQuestion", () => {
       }),
     );
 
-    await notifyStaffOfQuestion({ claimId: "c2", question: "Any update?" });
+    await notifyStaffOfQuestion({ claimId: "c2", authorId: "second", question: "Any update?" });
 
     expect(inserted).toHaveBeenCalledWith([
       expect.objectContaining({
@@ -168,13 +181,35 @@ describe("notifyStaffOfQuestion", () => {
       }),
     );
 
-    const warning = await notifyStaffOfQuestion({ claimId: "c3", question: "Hello?" });
+    const warning = await notifyStaffOfQuestion({ claimId: "c3", authorId: "second", question: "Hello?" });
 
     expect(warning).toBe("Your question was posted, but the alert to CMG could not be queued.");
   });
 });
 
 describe("notifyCustomerOfReply", () => {
+  it("replies only to the question author on this claim", async () => {
+    createAdminClient.mockReturnValue(fakeAdmin({
+      claim: { claim_ref: "TEST-1" },
+      claimant: { first_name: "Second", email: "second@example.test" },
+    }));
+    await notifyCustomerOfReply({ claimId: "c1", authorId: "second", body: "Update." });
+    expect(filters).toHaveBeenCalledWith("claim_id", "c1");
+    expect(filters).toHaveBeenCalledWith("user_id", "second");
+    expect(filters).not.toHaveBeenCalledWith("is_primary", true);
+    expect(inserted).toHaveBeenCalledWith([
+      expect.objectContaining({ recipient_email: "second@example.test" }),
+    ]);
+  });
+
+  it.each([null, "unlinked"])("never reroutes a reply with author %s to the primary", async (authorId) => {
+    createAdminClient.mockReturnValue(fakeAdmin({ claim: { claim_ref: "TEST-1" }, claimant: null }));
+    expect(await notifyCustomerOfReply({ claimId: "c1", authorId, body: "Reply." }))
+      .toMatch(/could not confirm/);
+    expect(filters).not.toHaveBeenCalledWith("is_primary", true);
+    expect(inserted).not.toHaveBeenCalled();
+  });
+
   it("returns null when the claim cannot be found", async () => {
     createAdminClient.mockReturnValue(fakeAdmin({ claim: null }));
 
@@ -348,7 +383,7 @@ describe("enqueueNotifications wiring — used by all three notify functions", (
       }),
     );
 
-    await notifyStaffOfQuestion({ claimId: "c1", question: "Q" });
+    await notifyStaffOfQuestion({ claimId: "c1", authorId: "second", question: "Q" });
 
     expect(dispatchOutbox).toHaveBeenCalledWith(expect.anything(), ["outbox-99"]);
   });
@@ -362,7 +397,7 @@ describe("enqueueNotifications wiring — used by all three notify functions", (
       }),
     );
 
-    await notifyStaffOfQuestion({ claimId: "c1", question: "Q" });
+    await notifyStaffOfQuestion({ claimId: "c1", authorId: "second", question: "Q" });
 
     expect(dispatchOutbox).not.toHaveBeenCalled();
   });

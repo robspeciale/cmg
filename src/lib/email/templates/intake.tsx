@@ -97,9 +97,9 @@ export function IntakeConfirmation(payload: IntakeConfirmationPayload) {
         call us.
       </Text>
       <Text style={emailStyles.paragraph}>
-        We&apos;ll prepare the Letter of Representation and email it for signature to every
-        party on the policy. Once all parties have signed, the claim moves to your adjuster
-        — and the referring rep, if any, gets a copy.
+        We&apos;ll review your details before sending the Letter of Representation
+        to the policyholders for signature. Listing a referral contact does not
+        give them access to your signed letter.
       </Text>
 
       <Section style={{ marginTop: "28px" }}>

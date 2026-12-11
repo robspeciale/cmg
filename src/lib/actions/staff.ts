@@ -4,7 +4,7 @@ import { revalidatePath } from "next/cache";
 import { headers } from "next/headers";
 import { writeAudit } from "@/lib/audit";
 import { ROLE_LABEL } from "@/components/admin/nav";
-import { loadStaffRoster } from "@/lib/admin/staff";
+import { loadPendingStaffInvites, loadStaffRoster } from "@/lib/admin/staff";
 import type { AppRole } from "@/lib/auth/roles";
 import { requireOwner } from "@/lib/authz";
 import { issueInvite } from "@/lib/invites";
@@ -300,11 +300,7 @@ export async function inviteStaff(
     return { status: "error", message: INVITE_SURFACE_PAUSED };
   }
 
-  /* `role` is here as well as the two text fields: the picker is an
-     uncontrolled `<select>`, and React's post-action reset restores it to the
-     option that was default-selected, so a refusal used to snap a chosen
-     Assistant back to Adjuster — a privilege the operator did not pick,
-     re-offered under an error message about the email address. */
+  // Preserve the chosen role on a refusal so the form cannot default to a higher privilege.
   const typed = submittedValues(formData, ["email", "firstName", "role"]);
 
   const parsed = staffInviteSchema.safeParse({
@@ -315,6 +311,20 @@ export async function inviteStaff(
 
   if (!parsed.success) return invalid(fieldErrorsFrom(parsed.error), typed);
 
+  // Confirm the precise pending links shown to the owner. A stale confirmation
+  // must not silently replace someone else's newer invitation.
+  const pending = await loadPendingStaffInvites(await createClient());
+  const matching = pending.filter((row) => row.email.toLowerCase() === parsed.data.email.toLowerCase());
+  const expected = matching.map((row) => row.id).sort().join(",");
+  if ((formData.get("replaceStaffInvites") ?? "") !== expected) {
+    revalidateStaff();
+    return {
+      status: "error",
+      message: "Review the pending invitations for this email. Confirm which links to replace and try again.",
+      values: typed,
+    };
+  }
+
   const result = await issueInvite({
     email: parsed.data.email,
     role: parsed.data.role,
@@ -323,7 +333,17 @@ export async function inviteStaff(
     ip: inetOrNull(clientIpFromHeaders(await headers())),
   });
 
-  if (!result.ok) return { status: "error", message: GENERIC_ERROR, values: typed };
+  if (!result.ok) {
+    return {
+      status: "error",
+      message: result.reason === "role_conflict"
+        ? "This email already has a different account role. Check the account before inviting this person."
+        : result.reason === "acceptance_in_progress"
+          ? "This invitation is being accepted. Check the staff list before trying again."
+          : GENERIC_ERROR,
+      values: typed,
+    };
+  }
 
   revalidateStaff();
 

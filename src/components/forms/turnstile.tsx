@@ -55,11 +55,15 @@ function loadTurnstile(): Promise<TurnstileApi> {
 
     script.addEventListener("load", () => {
       if (window.turnstile) resolve(window.turnstile);
-      else reject(new Error("Turnstile loaded without exposing its API"));
+      else {
+        script.remove();
+        reject(new Error("Turnstile loaded without exposing its API"));
+      }
     });
-    script.addEventListener("error", () =>
-      reject(new Error("Turnstile script could not be loaded")),
-    );
+    script.addEventListener("error", () => {
+      script.remove();
+      reject(new Error("Turnstile script could not be loaded"));
+    });
   });
 }
 
@@ -78,6 +82,7 @@ export function TurnstileWidget({ resetOn }: { resetOn?: unknown }) {
   const widgetIdRef = useRef<string | null>(null);
   const isFirstRun = useRef(true);
   const [failed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
   const [compact, setCompact] = useState(false);
 
   const siteKey = process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY;
@@ -127,7 +132,7 @@ export function TurnstileWidget({ resetOn }: { resetOn?: unknown }) {
         widgetIdRef.current = null;
       }
     };
-  }, [siteKey, size]);
+  }, [siteKey, size, attempt]);
 
   useEffect(() => {
     if (isFirstRun.current) {
@@ -146,8 +151,15 @@ export function TurnstileWidget({ resetOn }: { resetOn?: unknown }) {
       {siteKey && <div ref={containerRef} className="min-h-[65px]" />}
       {(!siteKey || failed) && (
         <p role="alert" className="text-[13px] leading-[1.6] text-[#E08C6A]">
-          The verification check could not complete, so this form cannot be submitted right now.
-          Please reload the page, or call us and we&apos;ll take the details over the phone.
+          The verification check could not complete. You can call us for help.{" "}
+          {siteKey ? (
+            <button type="button" className="min-h-11 text-accent underline" onClick={() => {
+              setFailed(false);
+              setAttempt((n) => n + 1);
+            }}>
+              Retry verification
+            </button>
+          ) : null}
         </p>
       )}
     </>

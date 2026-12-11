@@ -298,6 +298,10 @@ describe("held notification count", () => {
     const admin = { rpc: vi.fn(async () => ({ data: null, error: { message: "failure" } })) } as unknown as Parameters<typeof countOutboxHeld>[0];
     expect(await countOutboxHeld(admin)).toBeNull();
   });
+  it("does not replace a missing result with zero", async () => {
+    const admin = { rpc: vi.fn(async () => ({ data: null, error: null })) } as unknown as Parameters<typeof countOutboxHeld>[0];
+    expect(await countOutboxHeld(admin)).toBeNull();
+  });
 });
 
 describe("sweepOutbox atomic claim", () => {

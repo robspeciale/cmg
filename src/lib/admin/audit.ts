@@ -140,16 +140,11 @@ export async function loadAuditPage(filters: AuditFilters): Promise<AuditPage> {
     ),
   ]);
 
-  if (countError) {
-    console.error("[audit] count read failed", countError.message);
+  if (countError || count === null || error || !data) {
+    throw new Error("Unable to load the audit log.");
   }
 
-  if (error) {
-    console.error("[audit] page read failed", error.message);
-    return { entries: [], total: 0, olderThan: null, newerThan: null };
-  }
-
-  const rows = data ?? [];
+  const rows = data;
   const hasMore = rows.length > AUDIT_PAGE_SIZE;
   const window = rows.slice(0, AUDIT_PAGE_SIZE);
   const ordered = ascending ? [...window].reverse() : window;
@@ -179,7 +174,7 @@ export async function loadAuditPage(filters: AuditFilters): Promise<AuditPage> {
 
   return {
     entries,
-    total: count ?? entries.length,
+    total: count,
     ...pageCursors({
       ids: entries.map((entry) => entry.id),
       hasMore,
@@ -205,13 +200,14 @@ async function loadActorNames(
   if (unique.length === 0) return new Map();
 
   const supabase = await createClient();
-  const { data } = await supabase
+  const { data, error } = await supabase
     .from("profiles")
     .select("id, first_name, last_name, role")
     .in("id", unique);
+  if (error || !data) throw new Error("Unable to load audit details.");
 
   return new Map(
-    (data ?? []).map((row) => [
+    data.map((row) => [
       row.id,
       {
         name:
@@ -252,12 +248,13 @@ async function loadClaimRefs(
   if (unique.length === 0) return new Map();
 
   const supabase = await createClient();
-  const { data } = await supabase
+  const { data, error } = await supabase
     .from("claims")
     .select("id, claim_ref")
     .in("id", unique);
+  if (error || !data) throw new Error("Unable to load audit details.");
 
-  return new Map((data ?? []).map((row) => [row.id, row.claim_ref]));
+  return new Map(data.map((row) => [row.id, row.claim_ref]));
 }
 
 export type ActorOption = { id: string; name: string; role: string };

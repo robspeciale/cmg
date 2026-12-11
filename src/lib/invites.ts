@@ -49,7 +49,7 @@ export type IssueInviteResult =
       url: string;
       queued: boolean;
     }
-  | { ok: false; reason: "acceptance_in_progress" | "insert_failed" };
+  | { ok: false; reason: "acceptance_in_progress" | "insert_failed" | "role_conflict" };
 
 function audienceFor(role: AppRole): InvitePayload["audience"] {
   if (role === "customer") return "customer";
@@ -84,6 +84,7 @@ export async function issueInvite(
     claimRef: input.claimRef ?? undefined,
     companyName: input.companyName ?? undefined,
     expiresInHours: INVITE_TTL_HOURS,
+    expiresAt,
   };
 
   const { data, error } = await admin.rpc("issue_invite_transaction", {
@@ -98,7 +99,8 @@ export async function issueInvite(
     p_ip: input.ip ?? null,
   });
   if (error || !data || typeof data !== "object" || Array.isArray(data)) {
-    console.error("[invite] atomic issuance failed", error?.message);
+    if (error?.message === "invite role conflict") return { ok: false, reason: "role_conflict" };
+    console.error("[invite] atomic issuance failed", error?.code);
     return {
       ok: false,
       reason:

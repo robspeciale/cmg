@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import Link from "next/link";
 import { PortalPager } from "@/components/portal/pager";
 import { EmptyState, Panel } from "@/components/portal/surfaces";
 import { pageCursors } from "@/lib/admin/audit-range";
@@ -7,6 +8,7 @@ import {
   firstParam,
   formatTimeCursor,
   pageSlice,
+  parsePageNumber,
   parseTimeCursor,
   timeCursorFrom,
   timeKeysetClause,
@@ -58,10 +60,11 @@ export default async function PartnerActivityPage({
     query,
     supabase.from("claim_events").select("id", { count: "exact", head: true }).eq("claim_id", id),
   ]);
-  if (events.error) throw new Error(`Partner activity could not be loaded: ${events.error.message}`);
-  if (count.error) throw new Error(`Partner activity count could not be loaded: ${count.error.message}`);
+  if (events.error || count.error || !events.data || count.count === null) {
+    throw new Error("Partner activity could not be loaded.");
+  }
 
-  const page = pageSlice(events.data ?? [], PAGE_SIZE, reversed);
+  const page = pageSlice(events.data, PAGE_SIZE, reversed);
   const rows = page.rows;
   const { olderThan, newerThan } = pageCursors({
     ids: rows.map((event) => formatTimeCursor(timeCursorFrom(event))),
@@ -69,11 +72,17 @@ export default async function PartnerActivityPage({
     ascending: reversed,
     cameFromCursor: cursor !== null,
   });
-  const base = `/partner/claims/${id}/activity`;
+  const returnPage = parsePageNumber(firstParam(raw, "page"));
+  const base = `/partner/claims/${id}/activity${returnPage > 1 ? `?page=${returnPage}` : ""}`;
+  const cursorBase = base + (returnPage > 1 ? "&" : "?");
 
   return (
     <Panel title="Updates shared with your company">
-      {rows.length === 0 ? (
+      {rows.length === 0 && count.count > 0 ? (
+        <EmptyState headline="This page has no updates.">
+          <Link href={base} className="text-accent underline">See the latest updates</Link>
+        </EmptyState>
+      ) : rows.length === 0 ? (
         <EmptyState headline="No partner updates have been posted yet.">
           When CMG shares progress with your company, it appears here newest first.
         </EmptyState>
@@ -101,9 +110,9 @@ export default async function PartnerActivityPage({
             noun="update"
             pluralNoun="updates"
             shown={rows.length}
-            total={count.count ?? rows.length}
-            prevHref={newerThan ? `${base}?prev=${newerThan}` : null}
-            nextHref={olderThan ? `${base}?next=${olderThan}` : null}
+            total={count.count}
+            prevHref={newerThan ? `${cursorBase}prev=${newerThan}` : null}
+            nextHref={olderThan ? `${cursorBase}next=${olderThan}` : null}
             startHref={cursor ? base : null}
           />
         </>

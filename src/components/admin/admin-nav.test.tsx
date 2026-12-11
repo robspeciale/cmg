@@ -3,11 +3,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ADMIN_NAV } from "./nav";
 import { AdminNav } from "./admin-nav";
 
-const navigation = vi.hoisted(() => ({ pathname: "/admin", refresh: vi.fn() }));
+const navigation = vi.hoisted(() => ({ pathname: "/admin", refresh: vi.fn(), push: vi.fn() }));
 
 vi.mock("next/navigation", () => ({
   usePathname: () => navigation.pathname,
-  useRouter: () => ({ refresh: navigation.refresh }),
+  useRouter: () => ({ refresh: navigation.refresh, push: navigation.push }),
 }));
 
 describe("AdminNav", () => {
@@ -27,6 +27,16 @@ describe("AdminNav", () => {
     } else {
       Reflect.deleteProperty(HTMLElement.prototype, "scrollIntoView");
     }
+  });
+
+  it("makes all allowed sections reachable on a phone", () => {
+    render(<AdminNav items={[...ADMIN_NAV]} counts={{ intake: null, leads: 2 }} />);
+    const menu = screen.getByRole("combobox", { name: "All sections" });
+    expect(screen.getAllByRole("option")).toHaveLength(ADMIN_NAV.length);
+    expect(screen.getByRole("option", { name: "Intake" })).toBeDefined();
+    expect(screen.getByRole("option", { name: "Leads (2)" })).toBeDefined();
+    fireEvent.change(menu, { target: { value: "/admin/settings" } });
+    expect(navigation.push).toHaveBeenCalledWith("/admin/settings");
   });
 
   it("scrolls a keyboard-focused link into view with room for its focus outline", () => {

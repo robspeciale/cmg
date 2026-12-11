@@ -281,6 +281,21 @@ afterEach(() => {
   vi.unstubAllEnvs();
 });
 
+describe("new intakes", () => {
+  it.each(["under_review", "rejected"])("does not bypass intake through %s", async (to) => {
+    stub.claim.status = "new_intake";
+    stub.allowedTransitions = ["under_review", "rejected"];
+    const result = await advanceClaimStatus(
+      idleState,
+      form({ claimId: stub.CLAIM_ID, to, note: "preserve" }),
+    );
+    expect(result.status).toBe("error");
+    expect(result.message).toMatch(/Intake/);
+    expect(result.values?.note).toBe("preserve");
+    expect(stub.updated).not.toHaveBeenCalled();
+  });
+});
+
 describe("advanceClaimStatus — the lor_signed document gate", () => {
   it("refuses lor_signed on a claim with no signed letter uploaded", async () => {
     stub.documentsForGate = [];

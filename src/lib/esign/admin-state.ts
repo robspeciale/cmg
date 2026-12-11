@@ -68,7 +68,7 @@ export function adminESignState(
     };
   }
 
-  if (status === null && pastRepresentation) {
+  if (status === null && pastRepresentation && claimStatus !== "rejected") {
     return {
       key: "completed",
       label: "Representation completed",

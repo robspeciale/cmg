@@ -36,6 +36,7 @@ import {
 } from "./form-feedback";
 import { TurnstileWidget } from "./turnstile";
 import { useIntakeUpload } from "./use-intake-upload";
+import { validReferralCode } from "@/lib/intake/referral-code";
 
 const STATE_OPTIONS = US_STATES.map((name) => ({ value: name, label: name }));
 
@@ -72,6 +73,10 @@ function IntakeSection({
 export function IntakeForm({ referralCode = "" }: { referralCode?: string }) {
   const upload = useIntakeUpload();
   const { state, pending } = upload;
+  const [withoutReferral, setWithoutReferral] = useState(false);
+  const code = withoutReferral ? "" : referralCode;
+  const malformed = code !== "" && !validReferralCode(code);
+  const referralIssue = malformed || Boolean(state.fieldErrors?.vendorReferralCode);
   /* Both start unanswered. These two answers are drafted into the Letter of
      Representation, so a pre-selected "No" would have the form state, on the
      homeowner's behalf, that nobody else is on the policy and that the roof has
@@ -96,7 +101,7 @@ export function IntakeForm({ referralCode = "" }: { referralCode?: string }) {
     if (state.status !== "error") return;
 
     const firstInvalid = formRef.current?.querySelector<HTMLElement>(
-      '[aria-invalid="true"]:not(:disabled)',
+      'fieldset[aria-invalid="true"] input[type="radio"]:not(:disabled), [aria-invalid="true"]:not(fieldset):not(:disabled)',
     );
     (firstInvalid ?? alertRef.current)?.focus();
     /* The CSS guard only resets `html { scroll-behavior }`; an explicit
@@ -118,9 +123,8 @@ export function IntakeForm({ referralCode = "" }: { referralCode?: string }) {
         ref={successRef}
       >
         <SuccessBody>
-          We&apos;ll prepare the Letter of Representation and email it for signature to
-          every party on the policy. Once all parties have signed, the claim moves to your
-          adjuster — and the referring rep, if any, gets a copy. Questions in the meantime:{" "}
+          We&apos;ll review your details before sending the Letter of Representation
+          to the policyholders for signature. Questions? Call{" "}
           <ProseLink href={telHref}>{site.phone}</ProseLink>.
         </SuccessBody>
         {state.reference ? (
@@ -147,24 +151,42 @@ export function IntakeForm({ referralCode = "" }: { referralCode?: string }) {
       <form
         ref={formRef}
         method="post"
-        onSubmit={(event) => { event.preventDefault(); upload.submit(event.currentTarget); }}
+        onSubmit={(event) => { event.preventDefault(); if (!malformed) upload.submit(event.currentTarget); }}
         noValidate
         className="min-w-0"
       >
-        <FormAlert message={formAlertMessage(state)} ref={alertRef} />
+        <FormAlert
+          message={referralIssue
+            ? "This referral link is unavailable. Ask for a new link or continue without crediting the referring company."
+            : formAlertMessage(state)}
+          ref={alertRef}
+        />
+        {referralIssue ? (
+          <div className="mb-6">
+            <Button type="button" variant="secondary" disabled={pending} onClick={() => {
+              setWithoutReferral(true);
+              upload.clearReferralError();
+            }}>
+              Continue without a referral
+            </Button>
+            {!malformed && <p className="mt-3 text-sm">Your answers are still here. You can also resubmit to retry the link.</p>}
+          </div>
+        ) : withoutReferral ? (
+          <p role="status" className="mb-6 text-sm">You chose to continue without the referral link. Your answers are still here.</p>
+        ) : null}
         <noscript>Enable JavaScript to submit this form, or call us to provide the details.</noscript>
-        <input type="hidden" name="vendorReferralCode" value={referralCode} />
-        <fieldset disabled={!upload.ready || pending || upload.locked} aria-busy={pending} className="m-0 min-w-0 border-0 p-0">
+        <input type="hidden" name="vendorReferralCode" value={code} />
+        <fieldset disabled={!upload.ready || pending || upload.locked || malformed} aria-busy={pending} className="m-0 min-w-0 border-0 p-0">
           <legend className="sr-only">Intake details</legend>
 
         <IntakeSection step="01" title="Homeowner">
           <div className={`${GRID} grid-cols-[repeat(auto-fit,minmax(180px,1fr))]`}>
-            <TextField name="firstName" label="First name" required autoComplete="given-name" error={errors.firstName} />
-            <TextField name="lastName" label="Last name" required autoComplete="family-name" error={errors.lastName} />
+            <TextField name="firstName" maxLength={80} label="First name" required autoComplete="given-name" error={errors.firstName} />
+            <TextField name="lastName" maxLength={80} label="Last name" required autoComplete="family-name" error={errors.lastName} />
           </div>
           <div className={`${GRID} mt-5 grid-cols-[repeat(auto-fit,minmax(180px,1fr))]`}>
-            <TextField name="email" label="Email" required type="email" autoComplete="email" error={errors.email} />
-            <TextField name="phone" label="Phone" required type="tel" autoComplete="tel" error={errors.phone} />
+            <TextField name="email" maxLength={254} label="Email" required type="email" autoComplete="email" error={errors.email} />
+            <TextField name="phone" maxLength={40} label="Phone" required type="tel" autoComplete="tel" error={errors.phone} />
             <TextField name="initials" label="Initials (e.g. SAB)" required maxLength={6} error={errors.initials} />
           </div>
 
@@ -182,11 +204,11 @@ export function IntakeForm({ referralCode = "" }: { referralCode?: string }) {
           {hasSecond === "yes" ? (
             <div className="mt-5 border border-accent/32 bg-accent/5 p-6">
               <div className={`${GRID} grid-cols-[repeat(auto-fit,minmax(180px,1fr))]`}>
-                <TextField name="secondFirstName" label="Second person's first name" required error={errors.secondFirstName} />
-                <TextField name="secondLastName" label="Second person's last name" required error={errors.secondLastName} />
+                <TextField name="secondFirstName" maxLength={80} label="Second person's first name" required error={errors.secondFirstName} />
+                <TextField name="secondLastName" maxLength={80} label="Second person's last name" required error={errors.secondLastName} />
               </div>
               <div className={`${GRID} mt-5 grid-cols-[repeat(auto-fit,minmax(180px,1fr))]`}>
-                <TextField name="secondEmail" label="Second person's email" required type="email" error={errors.secondEmail} />
+                <TextField name="secondEmail" maxLength={254} label="Second person's email" required type="email" error={errors.secondEmail} />
                 <TextField name="secondInitials" label="Second person's initials" required maxLength={6} error={errors.secondInitials} />
               </div>
             </div>
@@ -195,8 +217,8 @@ export function IntakeForm({ referralCode = "" }: { referralCode?: string }) {
 
         <IntakeSection step="02" title="Policy">
           <div className={`${GRID} grid-cols-[repeat(auto-fit,minmax(200px,1fr))]`}>
-            <TextField name="carrier" label="Insurance company" required error={errors.carrier} />
-            <TextField name="policyNumber" label="Policy number" required error={errors.policyNumber} />
+            <TextField name="carrier" maxLength={120} label="Insurance company" required error={errors.carrier} />
+            <TextField name="policyNumber" maxLength={80} label="Policy number" required error={errors.policyNumber} />
             <SelectField
               name="carrierTenure"
               label="How long with this carrier?"
@@ -230,7 +252,7 @@ export function IntakeForm({ referralCode = "" }: { referralCode?: string }) {
 
           <TextField
             className="mt-5"
-            name="claimNumber"
+            name="claimNumber" maxLength={80}
             label="Claim number (leave blank if not yet filed)"
             error={errors.claimNumber}
           />
@@ -238,6 +260,10 @@ export function IntakeForm({ referralCode = "" }: { referralCode?: string }) {
             className="mt-6"
             name="lorContractType"
             label="Which agreement type applies to this claim?"
+            hint={<>Emergency covers a loss tied to a declared emergency. Non-emergency covers
+              other new losses. Supplemental requests additional payment on an existing claim.
+              This choice appears on your letter. Unsure? Call{" "}
+              <ProseLink href={telHref}>{site.phone}</ProseLink> before choosing.</>}
             required
             options={LOR_CONTRACT_TYPE_OPTIONS}
             value={lorContractType}
@@ -258,7 +284,7 @@ export function IntakeForm({ referralCode = "" }: { referralCode?: string }) {
           </div>
           <TextAreaField
             className="mt-5"
-            name="description"
+            name="description" maxLength={5000}
             label={'Description of the loss (e.g. "roof damage with leaks inside the home")'}
             required
             size="sm"
@@ -268,10 +294,10 @@ export function IntakeForm({ referralCode = "" }: { referralCode?: string }) {
         </IntakeSection>
 
         <IntakeSection step="04" title="Property address">
-          <TextField name="street" label="Street address" required autoComplete="address-line1" error={errors.street} />
-          <TextField className="mt-5" name="street2" label="Address line 2" autoComplete="address-line2" error={errors.street2} />
+          <TextField name="street" maxLength={160} label="Street address" required autoComplete="address-line1" error={errors.street} />
+          <TextField className="mt-5" name="street2" maxLength={160} label="Address line 2" autoComplete="address-line2" error={errors.street2} />
           <div className={`${GRID} mt-5 grid-cols-[repeat(auto-fit,minmax(150px,1fr))]`}>
-            <TextField name="city" label="City" required autoComplete="address-level2" error={errors.city} />
+            <TextField name="city" maxLength={80} label="City" required autoComplete="address-level2" error={errors.city} />
             <SelectField name="state" label="State" required defaultValue="Florida" options={STATE_OPTIONS} error={errors.state} />
             <TextField name="zip" label="ZIP code" required inputMode="numeric" autoComplete="postal-code" error={errors.zip} />
           </div>
@@ -300,16 +326,16 @@ export function IntakeForm({ referralCode = "" }: { referralCode?: string }) {
           />
           <div className={`${GRID} mt-5 grid-cols-[repeat(auto-fit,minmax(200px,1fr))]`}>
             <TextField
-              name="referrerName"
+              name="referrerName" maxLength={160}
               label="Referring company & sales rep (if any)"
               placeholder="Company — rep name"
               error={errors.referrerName}
             />
-            <TextField name="referrerEmail" label="Referring rep's email" type="email" error={errors.referrerEmail} />
+            <TextField name="referrerEmail" maxLength={254} label="Referring rep's email" type="email" error={errors.referrerEmail} />
           </div>
           <p className="mt-[10px] text-[13px] leading-[1.7] text-ink/55">
-            The referring rep receives a copy of the signed Letter of Representation once all
-            parties have signed.
+            These details help us identify the referral. They do not give the
+            representative access to your signed letter.
           </p>
 
           <FileField
@@ -354,7 +380,7 @@ export function IntakeForm({ referralCode = "" }: { referralCode?: string }) {
             type="submit"
             variant="primary"
             size="lg"
-            disabled={!upload.ready || pending}
+            disabled={!upload.ready || pending || malformed}
             aria-busy={pending}
             className="mt-6"
           >

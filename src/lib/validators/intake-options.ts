@@ -21,9 +21,9 @@
  */
 export const INTAKE_CONSENT_TEXT =
   "I consent to receive SMS and email communications from CMG Property Solutions " +
-  "at the phone number and email address I provided. Message frequency varies; " +
-  "message & data rates may apply. Reply STOP to unsubscribe, HELP for help. " +
-  "I can unsubscribe from email at any time.";
+  "at the phone number and email address I provided. Message frequency varies. " +
+  "Message and data rates may apply. Reply STOP to stop texts or HELP for help. " +
+  "I can unsubscribe from marketing emails. CMG will still email me about my claim.";
 
 /* Option values are the Postgres enum labels verbatim (see
    supabase/migrations/20260809120000_initial_schema.sql); option text is the

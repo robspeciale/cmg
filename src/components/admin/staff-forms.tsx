@@ -1,11 +1,14 @@
 "use client";
 
+import Link from "next/link";
+import type { PendingStaffInvite } from "@/lib/admin/staff";
 import { useActionState, useState } from "react";
 import { changeStaffRole, inviteStaff, setStaffActive } from "@/lib/actions/staff";
 import { idleInviteIssueState, idleState, resilient } from "@/lib/actions/types";
 import type { AppRole } from "@/lib/auth/roles";
 import {
   ActionFeedback,
+  AdminButton,
   AdminField,
   AdminInput,
   AdminSelect,
@@ -106,14 +109,10 @@ export function StaffRoleForm({
   );
 }
 
-/**
- * Deactivation is reversible by another owner and is the offboarding control, so
- * it is a plain secondary button rather than a danger one. The exception is an
- * owner deactivating themselves: the consequence is that they cannot undo it,
- * which the caller is told before they click rather than after.
- */
+/** Check the assigned claims before removing access. */
 export function StaffActiveForm({
   staffId,
+  assignedClaims,
   name,
   isActive,
   isSelf,
@@ -122,28 +121,57 @@ export function StaffActiveForm({
 }: {
   staffId: string;
   name: string;
+  assignedClaims: number;
   isActive: boolean;
   isSelf: boolean;
   disabled?: boolean;
   disabledReason?: string;
 }) {
   const [state, formAction] = useActionState(resilient(setStaffActive), idleState);
+  const [confirming, setConfirming] = useState(false);
 
   return (
-    <form action={formAction} className="min-w-0">
+    <form action={formAction} className="min-w-0" onReset={() => setConfirming(false)}>
       <input type="hidden" name="staffId" value={staffId} />
       <input type="hidden" name="active" value={isActive ? "false" : "true"} />
-      <SubmitButton
-        variant={isActive ? "secondary" : "primary"}
-        disabled={disabled}
-        pendingLabel={isActive ? "Deactivating…" : "Restoring…"}
-      >
-        {isActive ? "Deactivate" : "Restore access"}
-      </SubmitButton>
 
-      <span className="sr-only">
-        {isActive ? `Deactivate ${name}` : `Restore access for ${name}`}
-      </span>
+      {assignedClaims > 0 ? (
+        <Link
+          className="mb-2 block text-sm text-accent underline"
+          href={`/admin/claims?adjuster=${staffId}`}
+        >
+          Review {assignedClaims} assigned {assignedClaims === 1 ? "claim" : "claims"}
+        </Link>
+      ) : null}
+
+      {isActive && !confirming ? (
+        <AdminButton type="button" disabled={disabled} onClick={() => setConfirming(true)}>
+          Deactivate <span className="sr-only">{name}</span>
+        </AdminButton>
+      ) : (
+        <>
+          {isActive ? (
+            <p role="status" className="mb-2 max-w-[32ch] text-sm">
+              Remove access for {name}?{" "}
+              {assignedClaims > 0
+                ? "Their claims will stay assigned. Use Needs reassignment to find them."
+                : "They have no assigned claims."}
+            </p>
+          ) : null}
+          <SubmitButton
+            variant={isActive ? "danger" : "primary"}
+            disabled={disabled}
+            pendingLabel={isActive ? "Deactivating…" : "Restoring…"}
+          >
+            {isActive ? "Confirm deactivation" : "Restore access"}
+          </SubmitButton>
+          {isActive ? (
+            <AdminButton type="button" variant="quiet" onClick={() => setConfirming(false)}>
+              Cancel
+            </AdminButton>
+          ) : null}
+        </>
+      )}
 
       {disabled && disabledReason ? (
         <p className="mt-[6px] max-w-[34ch] text-[11.5px] leading-[1.5] text-ink/65">
@@ -160,17 +188,31 @@ export function StaffActiveForm({
   );
 }
 
-export function StaffInviteForm() {
+export function StaffInviteForm({ pending }: { pending: PendingStaffInvite[] }) {
   const [state, formAction] = useActionState(resilient(inviteStaff), idleInviteIssueState);
+  const [email, setEmail] = useState<string | null>(null);
+  const [role, setRole] = useState<string | null>(null);
+  const currentEmail = email ?? state.values?.email ?? "";
+  const currentRole = role ?? state.values?.role ?? "adjuster";
+  const matching = pending.filter((invite) => invite.email.toLowerCase() === currentEmail.trim().toLowerCase());
+  const replacement = matching.map((invite) => invite.id).sort().join(",");
 
   return (
-    <form action={formAction} noValidate className="max-w-[720px]">
+    <form
+      action={formAction}
+      className="max-w-[720px]"
+      onReset={() => {
+        setEmail(null);
+        setRole(null);
+      }}
+    >
       <div className="grid gap-x-6 gap-y-[15px] sm:grid-cols-3">
         <AdminField name="email" label="Work email" error={state.fieldErrors?.email}>
           <AdminInput
             name="email"
             type="email"
-            defaultValue={state.values?.email ?? ""}
+            value={currentEmail}
+            onChange={(event) => setEmail(event.target.value)}
             required
             maxLength={254}
             autoComplete="off"
@@ -195,12 +237,10 @@ export function StaffInviteForm() {
         </AdminField>
 
         <AdminField name="role" label="Joins as" error={state.fieldErrors?.role}>
-          {/* The role a refusal comes back holding is the role that was
-              submitted, not "adjuster" — see AdminSelect for why an echoed
-              default needs the element re-keyed to take effect. */}
           <AdminSelect
             name="role"
-            defaultValue={state.values?.role ?? "adjuster"}
+            value={currentRole}
+            onChange={(event) => setRole(event.target.value)}
             error={state.fieldErrors?.role}
           >
             <option value="adjuster">Adjuster</option>
@@ -209,16 +249,32 @@ export function StaffInviteForm() {
         </AdminField>
       </div>
 
+      {replacement ? (
+        <label key={`${replacement}:${currentRole}`} className="mt-4 flex items-start gap-2 text-sm">
+          <input
+            className="mt-1"
+            type="checkbox"
+            name="replaceStaffInvites"
+            value={replacement}
+            required
+          />
+          <span>
+            Cancel the pending {matching.map((invite) => ROLE_LABEL[invite.role]).join(" and ")}{" "}
+            {matching.length === 1 ? "link" : "links"} and send a new{" "}
+            {currentRole === "assistant" ? "Assistant" : "Adjuster"} invitation.
+          </span>
+        </label>
+      ) : null}
+
       <div className="mt-[15px]">
-        <SubmitButton pendingLabel="Sending…">Send invitation</SubmitButton>
+        <SubmitButton pendingLabel="Sending…">
+          {replacement ? "Replace invitation" : "Send invitation"}
+        </SubmitButton>
       </div>
 
       <p className="mt-[10px] max-w-[68ch] text-[12.5px] leading-[1.6] text-ink/55">
-        The link works once and expires after 72 hours. Owner is not offered here
-        because the database refuses an owner invitation — a 72-hour link in an
-        inbox should not be able to mint the account that controls every other
-        account. Invite the person as an adjuster or assistant, then change their
-        role in the table above once they have signed in.
+        The link works once and expires after 72 hours. To make someone an owner,
+        change their role in Staff after they sign in.
       </p>
 
       <ActionFeedback state={state} />

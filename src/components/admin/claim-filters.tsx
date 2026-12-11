@@ -1,36 +1,27 @@
 "use client";
 
-import Link from "next/link";
+import { setClaimSearch } from "@/lib/actions/claim-search";
+import { parseClaimSort } from "@/lib/claims/list";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { useEffect, useState, useTransition } from "react";
+import { useState, useTransition } from "react";
 import { STATUS_LABEL } from "@/lib/claims/status";
 import type { AdjusterOption, PartnerOption } from "@/lib/claims/queries";
 import {
   hasActiveFilters,
   parseClaimFilters,
-  sanitiseSearch,
   STATUS_FILTER_OPTIONS,
 } from "@/lib/claims/search";
 import { cx } from "@/lib/cx";
 import { AdminSelect } from "./form-controls";
 
-/**
- * Filters live in the URL, not in component state. A filtered claims list is
- * something an adjuster sends to a colleague ("the three denied ones") and
- * comes back to after opening a file, and both of those need the view to be a
- * link. It also means the server component does the filtering, so there is no
- * second copy of the predicate on the client.
- *
- * The text box is debounced and the selects are not: a select is one deliberate
- * choice and should act immediately, while typing produces a keystroke of
- * intent every 80ms and navigating on each one would fight the caret.
- */
 export function ClaimFilters({
+  initialSearch,
   adjusters,
   partners,
   resultCount,
   showAdjusterFilter = true,
 }: {
+  initialSearch: string;
   adjusters: AdjusterOption[];
   partners: PartnerOption[];
   resultCount: number;
@@ -49,73 +40,49 @@ export function ClaimFilters({
   const params = useSearchParams();
   const [isPending, startTransition] = useTransition();
 
-  const [term, setTerm] = useState(params.get("q") ?? "");
+  const [term, setTerm] = useState(initialSearch);
+  const [failed, setFailed] = useState(false);
+  const sort = parseClaimSort(params.get("sort") ?? undefined, params.get("dir") ?? undefined);
 
-  function withParam(key: string, value: string): string {
-    const next = new URLSearchParams(params.toString());
+  function withParam(key: string, value: string, direction?: string): string {
+    const next = new URLSearchParams();
+    for (const field of ["status", "adjuster", "partner", "vendor", "sort", "dir", "search"]) {
+      const current = params.get(field);
+      if (current && (field !== "search" || initialSearch)) next.set(field, current);
+    }
     if (value) next.set(key, value);
     else next.delete(key);
-    // A page cursor is a position in one particular result set. Narrowing the
-    // filters produces a different one, and carrying the cursor across would
-    // open somewhere in the middle of a list the reader has not seen the start
-    // of — or, more often, on nothing at all. The sort is kept: that is a
-    // preference about how to read, not a place in the reading.
-    next.delete("next");
-    next.delete("prev");
+    if (direction) next.set("dir", direction);
     const query = next.toString();
     return query ? `${pathname}?${query}` : pathname;
   }
 
-  // Debounced push for the text box. `replace` rather than `push` so a search
-  // does not stack twenty history entries between the list and the file the
-  // adjuster opens from it.
-  useEffect(() => {
-    // Idempotent rather than "skip the first run". A mount-counting ref is
-    // wrong twice over: StrictMode mounts, unmounts and remounts in
-    // development, so the second mount saw a spent ref and replaced the URL
-    // with the unfiltered path — a deep link to page 2 silently returned
-    // page 1. And any future remount would do the same in production. The
-    // effect now asks whether the URL already says what the box says, which
-    // is true on mount, true after its own replace, and false only when the
-    // operator has actually typed something new.
-    //
-    // Compared and pushed through `sanitiseSearch`, so the URL only ever carries
-    // a term that the page would actually search on. Pushing the raw text put
-    // `?q=%%%` in the address bar for a query that filtered nothing, which is
-    // what let the bar below offer to clear a filter that was not applied.
-    const searched = sanitiseSearch(term);
-    if (searched === (params.get("q") ?? "")) return;
+  function search(clear = false) {
+    setFailed(false);
+    startTransition(async () => {
+      try {
+        const marker = await setClaimSearch(clear ? "" : term);
+        if (!marker) setTerm("");
+        router.replace(clear ? clearHref : withParam("search", marker), { scroll: false });
+      } catch {
+        setFailed(true);
+      }
+    });
+  }
 
-    const timer = setTimeout(() => {
-      startTransition(() => {
-        router.replace(withParam("q", searched), { scroll: false });
-      });
-    }, 260);
-
-    return () => clearTimeout(timer);
-    // `withParam` closes over `params`, which changes on every navigation; the
-    // effect must run on the term and on nothing else, or each push schedules
-    // the next one.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [term]);
-
-  // Read through the same validator the page reads through, not off the raw
-  // query string. `parseClaimFilters` rejects a status that is not in the enum
-  // and a partner that is not a uuid, and `sanitiseSearch` strips the characters
-  // Postgres would read as syntax — so `?status=bogus` and a search box holding
-  // `%%%` both leave the list unfiltered, while this bar offered to clear them.
-  // Every other element on the screen said nothing was filtered; only the bar
-  // disagreed, and clicking its Clear changed nothing. `audit-filters.tsx`
-  // states the same rule for the same reason.
-  const active = hasActiveFilters(
-    parseClaimFilters({
-      status: params.get("status") ?? undefined,
-      adjuster: params.get("adjuster") ?? undefined,
-      partner: params.get("partner") ?? undefined,
-      vendor: params.get("vendor") ?? undefined,
-      q: term,
-    }),
-  );
+  const filters = parseClaimFilters({
+    status: params.get("status") ?? undefined,
+    adjuster: params.get("adjuster") ?? undefined,
+    partner: params.get("partner") ?? undefined,
+    vendor: params.get("vendor") ?? undefined,
+    q: term,
+  });
+  const active = Boolean(initialSearch) || hasActiveFilters(filters);
+  const formerAdjuster = filters.adjusterId &&
+    !["unassigned", "needs-reassignment"].includes(filters.adjusterId) &&
+    !adjusters.some((person) => person.id === filters.adjusterId)
+    ? filters.adjusterId
+    : null;
 
   // Clearing the filters clears the filters. The chosen ordering is a way of
   // reading the list rather than a restriction on it, so it survives.
@@ -126,24 +93,69 @@ export function ClaimFilters({
 
   return (
     <div className="flex flex-wrap items-end gap-3 pb-[clamp(14px,1.6vw,20px)]">
-      <div className="min-w-[200px] flex-1 sm:max-w-[320px]">
+      <form
+        method="post"
+        className="min-w-[min(100%,290px)] flex-1 sm:max-w-[410px]"
+        onSubmit={(event) => {
+          event.preventDefault();
+          search();
+        }}
+      >
         <label
           htmlFor="claim-search"
           className="mb-[5px] block text-[11px] uppercase leading-[1.4] tracking-[0.13em] text-ink/55"
         >
           Search
         </label>
-        <input
-          id="claim-search"
-          type="search"
-          value={term}
-          onChange={(event) => setTerm(event.target.value)}
-          placeholder="Reference, homeowner, address, carrier"
-          className={cx(
-            "min-h-[34px] w-full rounded-md border border-ink/15 bg-canvas/70 px-[9px] py-[6px] text-[13px] leading-[1.5] text-ink caret-accent",
-            "transition-colors duration-150 placeholder:text-ink/32 hover:border-ink/40 focus-visible:border-accent focus-visible:outline-offset-0",
-          )}
-        />
+        <div className="flex items-stretch gap-2">
+          <input
+            id="claim-search"
+            autoComplete="off"
+            maxLength={80}
+            type="search"
+            value={term}
+            onChange={(event) => setTerm(event.target.value)}
+            placeholder="Reference, homeowner, address, carrier"
+            className={cx(
+              "min-h-[34px] min-w-0 w-full rounded-md border border-ink/15 bg-canvas/70 px-[9px] py-[6px] text-[13px] leading-[1.5] text-ink caret-accent",
+              "transition-colors duration-150 placeholder:text-ink/32 hover:border-ink/40 focus-visible:border-accent focus-visible:outline-offset-0",
+            )}
+          />
+          <button
+            type="submit"
+            disabled={isPending}
+            className="rounded-md border border-ink/20 px-3 text-sm text-ink hover:bg-ink/5 disabled:opacity-50"
+          >
+            Search
+          </button>
+        </div>
+        {failed ? <p role="alert" className="mt-1 text-sm">Search failed. Try again.</p> : null}
+      </form>
+
+      <div className="min-w-[150px] xl:hidden">
+        <label
+          htmlFor="admin-sort"
+          className="mb-[5px] block text-[11px] uppercase leading-[1.4] tracking-[0.13em] text-ink/55"
+        >
+          Sort by
+        </label>
+        <AdminSelect
+          name="sort"
+          value={`${sort.key}:${sort.direction}`}
+          onChange={(event) => {
+            const [key, direction] = event.target.value.split(":");
+            startTransition(() => router.replace(withParam("sort", key, direction), { scroll: false }));
+          }}
+        >
+          <option value="updated:desc">Last updated, newest first</option>
+          <option value="updated:asc">Last updated, oldest first</option>
+          <option value="loss:desc">Loss date, newest first</option>
+          <option value="loss:asc">Loss date, oldest first</option>
+          <option value="ref:asc">Reference, lowest first</option>
+          <option value="ref:desc">Reference, highest first</option>
+          <option value="status:asc">Status, earliest stage first</option>
+          <option value="status:desc">Status, latest stage first</option>
+        </AdminSelect>
       </div>
 
       <div className="min-w-[150px]">
@@ -181,7 +193,7 @@ export function ClaimFilters({
           </label>
           <AdminSelect
             name="adjuster"
-            value={params.get("adjuster") ?? ""}
+            value={filters.adjusterId ?? ""}
             onChange={(event) =>
               startTransition(() =>
                 router.replace(withParam("adjuster", event.target.value), {
@@ -192,6 +204,10 @@ export function ClaimFilters({
           >
             <option value="">Anyone</option>
             <option value="unassigned">Unassigned</option>
+            <option value="needs-reassignment">Needs reassignment</option>
+            {formerAdjuster ? (
+              <option value={formerAdjuster}>Selected former adjuster</option>
+            ) : null}
             {adjusters.map((adjuster) => (
               <option key={adjuster.id} value={adjuster.id}>
                 {adjuster.name}
@@ -269,12 +285,14 @@ export function ClaimFilters({
         {active ? (
           <>
             {" · "}
-            <Link
-              href={clearHref}
+            <button
+              type="button"
+              disabled={isPending}
+              onClick={() => search(true)}
               className="tap-block text-accent no-underline transition-colors duration-150 hover:text-accent-300"
             >
               Clear
-            </Link>
+            </button>
           </>
         ) : null}
       </p>

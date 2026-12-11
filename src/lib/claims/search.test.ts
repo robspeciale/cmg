@@ -50,10 +50,11 @@ describe("parseClaimFilters", () => {
     expect(parseClaimFilters({}).status).toBeNull();
   });
 
-  it("accepts a uuid adjuster and the unassigned sentinel, nothing else", () => {
+  it("accepts an adjuster ID or one of the assignment filters", () => {
     const uuid = "3f2504e0-4f89-41d3-9a0c-0305e82c3301";
     expect(parseClaimFilters({ adjuster: uuid }).adjusterId).toBe(uuid);
     expect(parseClaimFilters({ adjuster: "unassigned" }).adjusterId).toBe("unassigned");
+    expect(parseClaimFilters({ adjuster: "needs-reassignment" }).adjusterId).toBe("needs-reassignment");
     // Anything that is not a uuid must not reach `.eq()` — an arbitrary string
     // there is a 400 from PostgREST, which is a different response shape and so
     // its own small oracle.
@@ -163,7 +164,9 @@ describe("applyClaimFilters", () => {
       "is:assigned_adjuster_id:null",
       "eq:partner_company_id:partner-id",
       "eq:intake_referral_partner_id:vendor-id",
-      "ilike:search_text:%Bell%",
     ]);
+    calls.length = 0;
+    applyClaimFilters(query, parseClaimFilters({ adjuster: "needs-reassignment", q: "Bell" }));
+    expect(calls).toEqual([]);
   });
 });

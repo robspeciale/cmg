@@ -1,6 +1,7 @@
 import "server-only";
 
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { claimantContacts } from "@/lib/claims/claimant-contacts";
 import { namesAPolicy } from "@/lib/claims/transitions";
 import { CAUSE_OPTIONS } from "@/lib/validators/intake-options";
 import type { Database } from "@/types/database-app";
@@ -57,6 +58,7 @@ export type LorLetterFailureCode =
   | "missing_lor_type"
   /** No saved fee on the claim: the letter never prints a defaulted rate. */
   | "missing_fee"
+  | "contact_unavailable"
   | "no_claimants";
 
 export type LorLetterFailure = {
@@ -183,16 +185,22 @@ export async function collectLorLetter(
     };
   }
 
-  const { data: claimants } = await admin
+  const { data: claimants, error } = await admin
     .from("claimants")
-    .select("first_name, last_name, email, phone, is_primary, created_at")
+    .select("first_name, last_name, email, phone, is_primary, created_at, user_id")
     .eq("claim_id", claim.id)
     .order("is_primary", { ascending: false })
     .order("created_at", { ascending: true })
     .order("id", { ascending: true })
     .limit(ROLES.length);
 
-  if (!claimants || claimants.length === 0) {
+  const unavailable: LorLetterFailure = {
+    ok: false,
+    code: "contact_unavailable",
+    message: "Could not verify homeowner contact details. Try again before preparing the letter.",
+  };
+  if (error || !claimants) return unavailable;
+  if (claimants.length === 0) {
     return {
       ok: false,
       code: "no_claimants",
@@ -200,7 +208,9 @@ export async function collectLorLetter(
     };
   }
 
-  const signers: LorSigner[] = claimants
+  const contacts = await claimantContacts(admin, claimants).catch(() => null);
+  if (!contacts) return unavailable;
+  const signers: LorSigner[] = contacts
     .slice(0, ROLES.length)
     .map((claimant, index) => ({
       email: claimant.email,

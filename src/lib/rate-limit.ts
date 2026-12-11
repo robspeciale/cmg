@@ -290,21 +290,27 @@ export async function checkRateLimit(
   rule: RateLimitRule,
   identifier: string,
 ): Promise<boolean> {
+  return (await rateLimitResult(rule, identifier)) === true;
+}
+
+/** Null means the service could not check the budget. Always refuse that request. */
+export async function rateLimitResult(
+  rule: RateLimitRule,
+  identifier: string,
+): Promise<boolean | null> {
   const key = `${rule.scope}:${rateLimitIdentifier(identifier)}`;
-  const supabase = createAdminClient();
-
-  const { data, error } = await supabase.rpc("check_rate_limit", {
-    p_key: key,
-    p_max: rule.max,
-    p_window: rule.window,
-  });
-
-  if (error) {
-    console.error("[rate-limit] rpc failed", { scope: rule.scope, error: error.message });
-    return false;
+  try {
+    const { data, error } = await createAdminClient().rpc("check_rate_limit", {
+      p_key: key,
+      p_max: rule.max,
+      p_window: rule.window,
+    });
+    if (!error && typeof data === "boolean") return data;
+  } catch {
+    // A transport failure also leaves the budget unknown.
   }
-
-  return data === true;
+  console.error("[rate-limit] check unavailable", { scope: rule.scope });
+  return null;
 }
 
 /**
@@ -317,11 +323,11 @@ export async function checkFormRateLimits(input: {
   emailRule: RateLimitRule;
   ip: string;
   email: string | null;
-}): Promise<boolean> {
-  const ipOk = await checkRateLimit(input.ipRule, input.ip);
-  if (!ipOk) return false;
+}): Promise<boolean | null> {
+  const ipOk = await rateLimitResult(input.ipRule, input.ip);
+  if (!ipOk) return ipOk;
 
   if (!input.email) return true;
 
-  return checkRateLimit(input.emailRule, input.email);
+  return rateLimitResult(input.emailRule, input.email);
 }

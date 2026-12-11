@@ -39,7 +39,7 @@ const portalPhone = z
   .trim()
   .max(40, "Phone number must be 40 characters or fewer.")
   .refine((value) => value.length === 0 || value.replace(/\D/g, "").length >= 7, {
-    message: "Enter a phone number we can reach you on, or leave it empty.",
+    message: "Enter a phone number we can reach you on, or choose email only.",
   })
   .transform((value) => (value.length === 0 ? null : value));
 
@@ -47,6 +47,10 @@ export const profileSchema = z.object({
   firstName: requiredName("First name"),
   lastName: requiredName("Last name"),
   phone: portalPhone,
+  contact: z.enum(["keep", "phone", "email"]).optional(),
+}).refine(({ phone, contact }) => contact !== "phone" || phone !== null, {
+  path: ["phone"],
+  message: "Enter a phone number or choose email only.",
 });
 
 /**

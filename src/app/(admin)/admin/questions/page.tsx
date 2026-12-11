@@ -15,6 +15,7 @@ import {
 import { isClaimStatus } from "@/lib/claims/status";
 import { requireStaff } from "@/lib/authz";
 import { formatTimestamp } from "@/lib/format";
+import { collectPostgrestPages } from "@/lib/supabase/collect-pages";
 import { createClient } from "@/lib/supabase/server";
 
 export const dynamic = "force-dynamic";
@@ -42,12 +43,8 @@ const PAGE_SIZE = 40;
  * silently skip whichever sat on the boundary — in an inbox of things people are
  * waiting on, the one row nobody would notice missing.
  *
- * No answered/unanswered column, deliberately. The activity tab decides that per
- * claim with a `limit(1)` read of the newest reply, which is exact; doing it for
- * forty claims at once would mean a reply query with no bound on it, and a
- * capped read reporting "waiting" over a question that was answered is the same
- * class of defect this round is here to remove. The claim is one click away and
- * answers it exactly.
+ * Check reply links only for the visible questions. A note, private comment,
+ * or historical reply without an explicit link cannot mark one answered.
  *
  * RLS scopes the list and the total together — an adjuster sees questions on the
  * claims assigned to them, an owner and an assistant see all of them — so the
@@ -89,13 +86,24 @@ export default async function QuestionsPage({
       .eq("type", "question"),
   ]);
 
-  if (questions.error) {
-    console.error("[questions] list query failed", questions.error.message);
+  if (questions.error || !questions.data || count.error || count.count === null) {
+    throw new Error("Unable to load questions.");
   }
 
-  const page = pageSlice(questions.data ?? [], PAGE_SIZE, reversed);
+  const page = pageSlice(questions.data, PAGE_SIZE, reversed);
   const rows = page.rows;
-  const total = count.count ?? rows.length;
+  const total = count.count;
+  const replies = rows.length === 0 ? [] : await collectPostgrestPages((from, to) =>
+    supabase
+      .from("claim_events")
+      .select("reply_to_id")
+      .in("reply_to_id", rows.map((row) => row.id))
+      .eq("type", "reply")
+      .eq("visibility", "customer")
+      .order("id")
+      .range(from, to),
+  );
+  const answered = new Set(replies.map((row) => row.reply_to_id));
 
   const { olderThan: nextCursor, newerThan: prevCursor } = pageCursors({
     ids: rows.map((event) => formatTimeCursor(timeCursorFrom(event))),
@@ -135,7 +143,7 @@ export default async function QuestionsPage({
               </Link>
             </EmptyState>
           ) : (
-            <EmptyState headline="No open questions.">
+            <EmptyState headline="No questions yet.">
               Anything a homeowner asks from their portal arrives here and on the
               claim&rsquo;s activity tab.
             </EmptyState>
@@ -146,7 +154,7 @@ export default async function QuestionsPage({
               {rows.map((event) => (
                 <li key={event.id}>
                   <Link
-                    href={`/admin/claims/${event.claim_id}/activity`}
+                    href={`/admin/claims/${event.claim_id}/activity?question=${event.id}#answer`}
                     className="block px-[clamp(14px,1.6vw,20px)] py-[13px] no-underline transition-colors duration-150 hover:bg-ink/[0.045]"
                   >
                     {/* The question itself carries the row. On a cross-claim
@@ -159,6 +167,9 @@ export default async function QuestionsPage({
                       {event.body}
                     </span>
                     <span className="mt-[7px] flex flex-wrap items-center gap-x-3 gap-y-2 text-[12px] leading-[1.4] text-ink/62">
+                      <span className="font-medium text-ink/85">
+                        {answered.has(event.id) ? "Answered" : "Needs an answer"}
+                      </span>
                       <ClaimRef
                         value={event.claims?.claim_ref ?? "—"}
                         className="text-ink/62"

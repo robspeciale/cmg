@@ -1,9 +1,7 @@
 import type { Metadata } from "next";
 import type { ReactNode } from "react";
-import Link from "next/link";
 import { PortalShell } from "@/components/auth/portal-shell";
-import { PartnerNav } from "@/components/partner/partner-nav";
-import { ClaimTabs } from "@/components/portal/claim-tabs";
+import { PartnerClaimNavigation } from "@/components/partner/claim-navigation";
 import { NOT_FOUND_TITLE } from "@/lib/authz";
 import { humanizeEnum } from "@/lib/format";
 import { loadPartnerClaim, requirePartnerClaim } from "@/lib/partner/queries";
@@ -54,20 +52,7 @@ export default async function PartnerClaimLayout({
       intro={<><span className="tabular-nums">{summary.claim_ref}</span> · {address || "Address pending"} · {humanizeEnum(summary.status)}</>}
       identity={identity}
     >
-      <PartnerNav />
-      <Link
-        href="/partner"
-        className="mb-4 inline-flex min-h-11 items-center text-sm text-accent no-underline hover:text-accent-300"
-      >
-        ← All referred claims
-      </Link>
-      <ClaimTabs
-        root={root}
-        tabs={[
-          { href: root, label: "Summary" },
-          { href: `${root}/activity`, label: "Activity", count: count ?? 0 },
-        ]}
-      />
+      <PartnerClaimNavigation root={root} count={count ?? 0} />
       <div className="mt-[clamp(22px,3vh,32px)]">{children}</div>
     </PortalShell>
   );

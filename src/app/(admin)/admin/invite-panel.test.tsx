@@ -25,11 +25,19 @@ const CLAIMANT = {
 };
 
 describe("InvitePanel", () => {
+  it("shows pending links, warns before resending and exposes later pages", () => {
+    const invitation = { expires_at: "2026-12-14T18:00:00Z", acceptance_in_progress: false };
+    render(<InvitePanel claimants={[{ ...CLAIMANT, invitation }]} total={8} inviteOpen />);
+    expect(screen.getByText(/Resending cancels the old link/)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Resend invite" })).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Next" }).getAttribute("href")).toBe("/admin?invitations=2#invitations");
+  });
+
   it("shows the paused note instead of any row when /invite is closed", () => {
     render(<InvitePanel claimants={[CLAIMANT]} total={1} inviteOpen={false} />);
 
     expect(
-      screen.getByText("Invitations are paused until the customer portal opens."),
+      screen.getByText("Invitations are paused. When the portal opens, send them from Claimants."),
     ).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Send invite" })).toBeNull();
     expect(screen.queryByText(CLAIMANT.email)).toBeNull();
@@ -47,6 +55,6 @@ describe("InvitePanel", () => {
   it("still reports the empty state when /invite is open and nobody is waiting", () => {
     render(<InvitePanel claimants={[]} total={0} inviteOpen={true} />);
 
-    expect(screen.getByText("Everyone on your claims has portal access.")).toBeTruthy();
+    expect(screen.getByText("No homeowners are waiting for a linked account.")).toBeTruthy();
   });
 });

@@ -20,6 +20,8 @@ export const footerNav: readonly NavItem[] = [
 ] as const;
 
 export const claimHref = "/file-a-claim";
+export const contractorInquiryHref = "/contact?interest=contractor";
+export const signInLink = { href: "/login", label: "Sign in" } as const;
 
 export function isActiveRoute(pathname: string, href: string): boolean {
   if (href === "/") return pathname === "/";

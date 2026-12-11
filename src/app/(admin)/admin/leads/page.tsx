@@ -108,14 +108,15 @@ export default async function LeadsPage({
     applyFilter(supabase.from("leads").select("id", { count: "exact", head: true })),
   ]);
 
-  if (error) console.error("[leads] list query failed", error.message);
-  if (countError) console.error("[leads] count query failed", countError.message);
+  if (error || !data || countError || count === null) {
+    throw new Error("Unable to load leads.");
+  }
 
-  const fetched = data ?? [];
+  const fetched = data;
   const hasMore = fetched.length > LEADS_PAGE_SIZE;
   const window = fetched.slice(0, LEADS_PAGE_SIZE);
   const leads = reversed ? [...window].reverse() : window;
-  const total = count ?? leads.length;
+  const total = count;
   const canEdit = session.role === "owner" || session.role === "assistant";
 
   const { olderThan: nextCursor, newerThan: prevCursor } = pageCursors({

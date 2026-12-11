@@ -72,7 +72,14 @@ export default async function ClaimLayout({
   ]);
 
   const root = `/admin/claims/${id}`;
-  const primary = claimants.data?.find((person) => person.is_primary) ??
+  if (
+    claimants.error || !claimants.data || claimants.count === null ||
+    documents.error || documents.count === null ||
+    events.error || events.count === null
+  ) {
+    throw new Error("Unable to load claim details.");
+  }
+  const primary = claimants.data.find((person) => person.is_primary) ??
     claimants.data?.[0];
   const phase = customerPhaseFor(claim.status);
 
@@ -82,9 +89,9 @@ export default async function ClaimLayout({
   // settlement recorded", which is a different and false statement.
   const tabs: ClaimTab[] = [
     { href: root, label: "Overview" },
-    { href: `${root}/claimants`, label: "Claimants", count: claimants.count ?? 0 },
-    { href: `${root}/documents`, label: "Documents", count: documents.count ?? 0 },
-    { href: `${root}/activity`, label: "Activity", count: events.count ?? 0 },
+    { href: `${root}/claimants`, label: "Claimants", count: claimants.count },
+    { href: `${root}/documents`, label: "Documents", count: documents.count },
+    { href: `${root}/activity`, label: "Activity", count: events.count },
     ...(can.canSeeFinancials
       ? [{ href: `${root}/financials`, label: "Financials" }]
       : []),

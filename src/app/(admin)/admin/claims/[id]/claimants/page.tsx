@@ -9,6 +9,7 @@ import {
   parsePageNumber,
 } from "@/lib/admin/paging";
 import { loadClaimContext } from "@/lib/claims/queries";
+import { claimantContacts } from "@/lib/claims/claimant-contacts";
 import { formatTimestamp } from "@/lib/format";
 import { isSurfaceOpen } from "@/lib/site-mode";
 import { createClient } from "@/lib/supabase/server";
@@ -49,12 +50,13 @@ export default async function ClaimantsPage({
   const supabase = await createClient();
   const inviteOpen = isSurfaceOpen("/invite");
 
-  const { count: total } = await supabase
+  const { count: total, error: countError } = await supabase
     .from("claimants")
     .select("id", { count: "exact", head: true })
     .eq("claim_id", id);
 
-  const page = clampPage(parsePageNumber(firstParam(raw, "page")), total ?? 0, PAGE_SIZE);
+  if (countError || total === null) throw new Error("Unable to load claimants.");
+  const page = clampPage(parsePageNumber(firstParam(raw, "page")), total, PAGE_SIZE);
   const { from, to } = offsetBounds(page, PAGE_SIZE);
 
   const [claimants, invites] = await Promise.all([
@@ -66,32 +68,23 @@ export default async function ClaimantsPage({
       .order("created_at", { ascending: true })
       .order("id", { ascending: true })
       .range(from, to),
-    // `invites_all_owner` scopes this table to owners, so an adjuster reads
-    // nothing here and the "pending" hint simply does not appear for them. The
-    // button still works — issuance is service-role behind an app-level authz
-    // check — so the missing hint costs a nicety, not a capability.
-    can.isOwner
+    can.canManage
       ? collectPostgrestPages((rangeFrom, rangeTo) =>
           supabase
-            .from("invites")
-            .select("email, expires_at, accepted_at, acceptance_attempt_id")
-            .eq("claim_id", id)
-            .is("accepted_at", null)
-            .gt("expires_at", new Date().toISOString())
-            .order("id", { ascending: true })
+            .rpc("pending_homeowner_invites", { p_claim_ids: [id] })
+            .order("email", { ascending: true })
             .range(rangeFrom, rangeTo),
         )
-      : Promise.resolve([] as { email: string; acceptance_attempt_id: string | null }[]),
+      : Promise.resolve([]),
   ]);
 
-  const pending = new Set(invites.map((row) => row.email.toLowerCase()));
-  const accepting = new Set(
-    invites
-      .filter((row) => row.acceptance_attempt_id !== null)
-      .map((row) => row.email.toLowerCase()),
-  );
-  const rows = claimants.data ?? [];
-  const count = total ?? rows.length;
+  const pending = new Map(invites.map((row) => [row.email.toLowerCase(), row]));
+  if (claimants.error || !claimants.data) throw new Error("Unable to load claimants.");
+  const rows = (await claimantContacts(supabase, claimants.data)).map((row) => ({
+    ...row,
+    invitation: pending.get(row.email.toLowerCase()),
+  }));
+  const count = total;
 
   const base = `/admin/claims/${id}/claimants`;
   const pageHref = (target: number) =>
@@ -141,15 +134,17 @@ export default async function ClaimantsPage({
                     >
                       {person.phone}
                     </a>
-                  ) : null}
+                  ) : person.emailOnly ? <span>Email only</span> : null}
                 </p>
 
                 <p className="mt-[5px] text-[12px] leading-[1.45] text-ink/58">
                   {person.user_id
-                    ? "Signed in to the homeowner portal"
-                    : pending.has(person.email.toLowerCase())
-                      ? "Invitation sent, not yet accepted"
-                      : "No invitation outstanding"}
+                    ? "Linked to an account"
+                    : !can.canManage
+                      ? "No linked account"
+                      : person.invitation
+                        ? `Invitation expires ${formatTimestamp(person.invitation.expires_at)}`
+                        : "No invitation outstanding"}
                   <span className="text-ink/55">
                     {" "}
                     · added {formatTimestamp(person.created_at)}
@@ -160,8 +155,10 @@ export default async function ClaimantsPage({
               <ClaimantInvite
                 claimantId={person.id}
                 hasAccount={Boolean(person.user_id)}
-                hasPendingInvite={pending.has(person.email.toLowerCase())}
-                acceptanceInProgress={accepting.has(person.email.toLowerCase())}
+                portalActive={person.portalActive}
+                isOwner={can.isOwner}
+                hasPendingInvite={Boolean(person.invitation)}
+                acceptanceInProgress={Boolean(person.invitation?.acceptance_in_progress)}
                 canInvite={can.canManage}
                 inviteOpen={inviteOpen}
               />

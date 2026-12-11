@@ -73,7 +73,7 @@ const TEMPLATES: Record<NotificationTemplate, Renderer> = {
   },
   lead_staff_alert: {
     subject: (payload: LeadStaffAlertPayload) =>
-      `New review request — ${payload.name}`,
+      `${payload.contractor ? "Contractor inquiry" : "New review request"} — ${payload.name}`,
     element: (payload: LeadStaffAlertPayload) => <LeadStaffAlert {...payload} />,
   },
   lead_auto_reply: {

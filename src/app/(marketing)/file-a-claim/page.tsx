@@ -4,6 +4,7 @@ import { PageGlow } from "@/components/marketing/page-glow";
 import { Section } from "@/components/ui/section";
 import { SectionKicker } from "@/components/ui/section-kicker";
 import { site } from "@/lib/site";
+import { validReferralCode } from "@/lib/intake/referral-code";
 
 // Each action verifies at most one 25 MiB file with a shorter bounded read budget.
 export const maxDuration = 300;
@@ -30,9 +31,9 @@ export default async function FileAClaimPage({ searchParams }: {
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
   const params = await searchParams;
-  // Repeated or oversized codes must fail closed at submission, not lose attribution.
+  // Never forward arbitrary query text to a hidden form field.
   const code = params.ref;
-  const referralCode = code === undefined ? "" : typeof code === "string" && code.length <= 36 ? code : "invalid";
+  const referralCode = code === undefined ? "" : validReferralCode(code) ? code : "invalid";
   return (
     <>
       <PageGlow />
@@ -54,7 +55,7 @@ export default async function FileAClaimPage({ searchParams }: {
         space="none"
         className="pt-[clamp(40px,5vw,64px)] pb-[clamp(72px,9vw,120px)]"
       >
-        <IntakeForm referralCode={referralCode} />
+        <IntakeForm key={referralCode} referralCode={referralCode} />
       </Section>
     </>
   );

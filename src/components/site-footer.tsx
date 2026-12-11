@@ -1,7 +1,7 @@
 import Image from "next/image";
 import Link from "next/link";
 import { Container } from "@/components/ui/section";
-import { footerNav } from "@/lib/nav";
+import { footerNav, signInLink } from "@/lib/nav";
 import { emailHref, site, telHref } from "@/lib/site";
 
 /* The prototype's column headings are `<span>`s and take the body's 1.55
@@ -29,7 +29,8 @@ const EMAIL_LINK =
 
 const [EMAIL_LOCAL, EMAIL_DOMAIN] = site.email.split("@");
 
-export function SiteFooter() {
+export function SiteFooter({ showSignIn = false }: { showSignIn?: boolean }) {
+  const links = showSignIn ? [...footerNav, signInLink] : footerNav;
   return (
     <footer className="border-t border-ink/11">
       <Container className="grid grid-cols-[repeat(auto-fit,minmax(200px,1fr))] gap-10 pb-10 pt-[clamp(48px,5vw,72px)]">
@@ -61,7 +62,7 @@ export function SiteFooter() {
           <h2 id="footer-site" className={COLUMN_HEADING}>
             Site
           </h2>
-          {footerNav.map((item) => (
+          {links.map((item) => (
             <Link key={item.href} href={item.href} className={LINK}>
               {item.label}
             </Link>

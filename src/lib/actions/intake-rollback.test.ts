@@ -14,7 +14,7 @@ vi.mock("server-only", () => ({}));
 vi.mock("next/headers", () => ({ headers: vi.fn(async () => new Headers()) }));
 vi.mock("@/lib/rate-limit", () => ({
   RATE_LIMITS: { intakeIp: {}, intakeEmail: {}, intakeFinalizeIp: {}, intakeFinalizeToken: {} },
-  checkFormRateLimits: stub.rate, checkRateLimit: stub.check,
+  checkFormRateLimits: stub.rate, rateLimitResult: stub.check,
   clientIpFromHeaders: () => "203.0.113.9", inetOrNull: (value: string) => value,
 }));
 vi.mock("@/lib/turnstile", () => ({ verifyTurnstile: stub.turnstile }));
@@ -75,6 +75,7 @@ describe("private intake upload gates", () => {
     stub.referral.mockResolvedValueOnce({ ok: false });
     const result = await submitIntake(idleState, form);
     expect(result.status).toBe("error");
+    expect(result.fieldErrors?.vendorReferralCode).toContain("unavailable");
     expect(stub.prepare).not.toHaveBeenCalled();
   });
 

@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { PortalShell } from "@/components/auth/portal-shell";
 import { PartnerNav } from "@/components/partner/partner-nav";
+import { CompanyUnavailable } from "@/components/partner/company-unavailable";
 import { FactList, Panel, PanelBody } from "@/components/portal/surfaces";
 import { loadPartnerCompanyProfile } from "@/lib/partner/queries";
 import { partnerIdentity } from "@/lib/portal/partner-identity";
@@ -17,6 +18,7 @@ export default async function PartnerProfilePage() {
     partnerIdentity(),
     loadPartnerCompanyProfile(),
   ]);
+  if (!company) return <CompanyUnavailable identity={identity} />;
 
   return (
     <PortalShell

@@ -10,7 +10,7 @@ const ITEMS = [
   { href: "/partner/profile", label: "Company profile", exact: false },
 ] as const;
 
-export function PartnerNav() {
+export function PartnerNav({ listHref = "/partner" }: { listHref?: string }) {
   const pathname = usePathname();
 
   return (
@@ -24,7 +24,7 @@ export function PartnerNav() {
             return (
               <li key={item.href}>
                 <Link
-                  href={item.href}
+                  href={item.exact ? listHref : item.href}
                   aria-current={active ? "page" : undefined}
                   className={cx(
                     "relative flex min-h-11 items-center whitespace-nowrap px-3 text-[14px] no-underline after:absolute after:inset-x-2 after:-bottom-px after:h-0.5 after:content-['']",

@@ -18,6 +18,8 @@ afterEach(cleanup);
 const base = {
   claimantId: "11111111-2222-4333-8444-555555555555",
   hasAccount: false,
+  portalActive: false,
+  isOwner: false,
   hasPendingInvite: false,
   acceptanceInProgress: false,
   canInvite: true,
@@ -40,7 +42,7 @@ describe("ClaimantInvite", () => {
   });
 
   it("reports portal access before the invite surface, regardless of its state", () => {
-    render(<ClaimantInvite {...base} hasAccount inviteOpen={false} />);
+    render(<ClaimantInvite {...base} hasAccount portalActive inviteOpen={false} />);
 
     expect(screen.getByText("Portal active")).toBeTruthy();
     expect(
@@ -52,5 +54,29 @@ describe("ClaimantInvite", () => {
     render(<ClaimantInvite {...base} canInvite={false} inviteOpen={true} />);
 
     expect(screen.getByText("Invited by the owner or the assigned adjuster")).toBeTruthy();
+  });
+
+  it("does not show a disabled or non-homeowner account as active or invite it", () => {
+    render(<ClaimantInvite {...base} isOwner hasAccount inviteOpen />);
+    expect(screen.getByText(/Homeowner access unavailable/)).toBeTruthy();
+    expect(screen.queryByRole("button")).toBeNull();
+    expect(screen.queryByText(/Correct the email/)).toBeNull();
+  });
+
+  it("warns before a resend and restricts correction to an owner", () => {
+    const { rerender } = render(<ClaimantInvite {...base} hasPendingInvite inviteOpen />);
+    expect(screen.getByText(/cancel the current link/)).toBeTruthy();
+    expect(screen.queryByText(/Correct the email/)).toBeNull();
+    rerender(<ClaimantInvite {...base} isOwner hasPendingInvite inviteOpen />);
+    screen.getByText(/Correct the email/).click();
+    const field = screen.getByLabelText("New homeowner email");
+    expect(field.getAttribute("name")).toBe("alternateEmail");
+    expect(field.hasAttribute("required")).toBe(true);
+    const check = screen.getByLabelText(/I verified this address/);
+    expect(check.getAttribute("name")).toBe("verifiedEmail");
+    expect(check.getAttribute("value")).toBe("yes");
+    expect(check.hasAttribute("required")).toBe(true);
+    rerender(<ClaimantInvite {...base} isOwner acceptanceInProgress hasPendingInvite inviteOpen />);
+    expect(screen.queryByText(/Correct the email/)).toBeNull();
   });
 });

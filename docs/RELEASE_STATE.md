@@ -2,7 +2,7 @@
 
 ## Launch review on 2026-12-11
 
-The release branch starts at `950cb27`. At preflight, develop had 37 migrations through `20261029192505`. The CMG hosted project had those 37 and 15 legal and Airtable migrations through `20261115032000`. The latter belong to draft PR #33. Do not replay them. The launch fixes add `staff_search_and_replies`, `invitation_safeguards`, then `confirm_referral_signers`. The local candidate ends at `20261211215200`.
+The release branch starts at `950cb27`. At preflight, develop had 37 migrations through `20261029192505`. The CMG hosted project had those 37 and 15 legal and Airtable migrations through `20261115032000`. The latter belong to draft PR #33. Do not replay them. The launch fixes add `staff_search_and_replies`, `invitation_safeguards`, then `confirm_referral_signers`. The hosted project applied these migrations as `20261211221545`, `20261211221600` and `20261211221605`. The release filenames match those versions. All ten affected routine definitions and execution grants matched the tested schema. The six checked tables retained row-level security.
 
 Node 22 passed a clean install, audit with zero findings, type check, lint and production build. The full test run passed 2,061 tests and skipped 67. Database tests passed 1,478 assertions on the branch. The database-backed application run passed 284 tests and skipped live PandaDoc. The temporary stack used an explicit test-only name and port in the local cleanup map. The shipping map is unchanged.
 

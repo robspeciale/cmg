@@ -1,5 +1,6 @@
 import { WithdrawConsent } from "@/components/portal/consent-controls";
 import { formatDateStamp } from "@/lib/format";
+import { site, telHref } from "@/lib/site";
 
 const CONSENT_LABEL = {
   sms: "Text messages",
@@ -8,7 +9,9 @@ const CONSENT_LABEL = {
 
 export function ConsentRecord({
   consent,
+  claimRef,
 }: {
+  claimRef: string | null;
   consent: {
     id: string;
     kind: "sms" | "email";
@@ -40,6 +43,7 @@ export function ConsentRecord({
             </span>
           </span>
           <span className="mt-1 block text-[12.5px] leading-[1.5] text-ink/58">
+            {claimRef ? `Claim ${claimRef}` : "Claim unavailable"} ·{" "}
             Given {formatDateStamp(consent.granted_at)} · View consent details
           </span>
         </span>
@@ -58,14 +62,20 @@ export function ConsentRecord({
 
         {withdrawn ? (
           <p className="mt-[14px] text-[13px] leading-[1.65] text-ink/55">
+            {claimRef ? `Claim ${claimRef}. ` : null}
             {consent.kind === "sms"
               ? "Withdrawn. We will not text you about this claim."
               : "Withdrawn. We will not send you marketing email about this claim — messages about the claim itself still reach you."}
           </p>
-        ) : (
+        ) : claimRef ? (
           <div className="mt-[14px]">
-            <WithdrawConsent consentId={consent.id} kind={consent.kind} />
+            <WithdrawConsent consentId={consent.id} kind={consent.kind} claimRef={claimRef} />
           </div>
+        ) : (
+          <p className="mt-4 text-sm">
+            <a href={telHref} className="text-accent underline">Call CMG at {site.phone}</a>{" "}
+            to identify this claim and change your permission.
+          </p>
         )}
       </div>
     </details>

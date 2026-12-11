@@ -7,7 +7,8 @@ import { hashInviteToken } from "@/lib/auth/invite-token";
 import { resendApiKey } from "@/lib/email/outbox";
 import { isLeakedPassword } from "@/lib/auth/leaked-password";
 import { isAppRole, landingPathFor } from "@/lib/auth/roles";
-import { requireOpenPath, requireStaff } from "@/lib/authz";
+import { requiredEmail } from "@/lib/validators/shared";
+import { requireOpenPath, requireOwner, requireStaff } from "@/lib/authz";
 import { findRedeemableInvite, issueInvite } from "@/lib/invites";
 import {
   checkRateLimit,
@@ -73,7 +74,7 @@ export async function issueClaimantInvite(
   const { data: claimant } = await supabase
     .from("claimants")
     .select(
-      "id, first_name, last_name, email, claim_id, user_id, claims!inner(claim_ref, assigned_adjuster_id)",
+      "id, first_name, last_name, email, claim_id, user_id, claims!inner(claim_ref, status, assigned_adjuster_id)",
     )
     .eq("id", claimantId)
     .maybeSingle();
@@ -95,16 +96,38 @@ export async function issueClaimantInvite(
     return { status: "error", message: GENERIC_ERROR };
   }
 
+  if (claim.status === "new_intake" || claim.status === "rejected") {
+    return { status: "error", message: "Only accepted claims can receive portal invitations." };
+  }
   if (claimant.user_id) {
     return {
       status: "error",
-      message: "That claimant already has portal access.",
+      message: "An account is already linked. Check access on the Claimants tab.",
     };
   }
 
   const ip = clientIpFromHeaders(await headers());
+  let email = claimant.email;
+  const conflict = "This email cannot open a homeowner account. Ask the owner to verify another email on the Claimants tab.";
+  if (formData.has("alternateEmail")) {
+    await requireOwner("/admin");
+    const parsed = requiredEmail.safeParse(String(formData.get("alternateEmail") ?? "").trim().toLowerCase());
+    if (!parsed.success || parsed.data === email.toLowerCase() || formData.get("verifiedEmail") !== "yes") {
+      return { status: "error", message: "Enter a different email and confirm it with the homeowner." };
+    }
+    const { error } = await supabase.rpc("correct_unlinked_email", {
+      p_claimant_id: claimant.id, p_previous: email, p_email: parsed.data,
+    });
+    if (error) {
+      return { status: "error", message: error.code === "23514" ? conflict
+        : "Could not change the email. Check the address and any invitation being accepted." };
+    }
+    email = parsed.data;
+    revalidatePath(`/admin/claims/${claimant.claim_id}`, "layout");
+    revalidatePath("/admin");
+  }
   const result = await issueInvite({
-    email: claimant.email,
+    email,
     role: "customer",
     claimId: claimant.claim_id,
     invitedBy: session.userId,
@@ -114,6 +137,10 @@ export async function issueClaimantInvite(
   });
 
   if (!result.ok) {
+    if (result.reason === "role_conflict") return { status: "error", message: conflict };
+    if (email !== claimant.email) {
+      return { status: "error", message: "The email changed. Send the invitation again from Claimants." };
+    }
     return {
       status: "error",
       message:
@@ -130,6 +157,8 @@ export async function issueClaimantInvite(
      refresh, so a manual link below stays on screen. */
   revalidatePath(`/admin/claims/${claimant.claim_id}`, "layout");
 
+  revalidatePath("/admin");
+
   /* With no RESEND_API_KEY the outbox row is queued and nothing is delivered —
      which is the configured state in local development. Returning the link to
      the staff member who just issued it is the honest behaviour in that case:
@@ -141,10 +170,10 @@ export async function issueClaimantInvite(
   return {
     status: "success",
     message: !result.queued
-      ? `Invitation created for ${claimant.email}, but its email could not be queued. Hand them this recovery link — it expires in 72 hours and works once.`
+      ? `Invitation created for ${email}, but its email could not be queued. Hand them this recovery link — it expires in 72 hours and works once.`
       : deliverable
-        ? `Invitation queued for email delivery to ${claimant.email}. It expires in 72 hours.`
-        : `Invitation created for ${claimant.email}. Email delivery is not configured on this environment, so hand them this link — it expires in 72 hours and works once.`,
+        ? `Invitation queued for email delivery to ${email}. It expires in 72 hours.`
+        : `Invitation created for ${email}. Email delivery is not configured on this environment, so hand them this link — it expires in 72 hours and works once.`,
     manualLink: deliverable ? undefined : result.url,
   };
 }
@@ -279,51 +308,7 @@ async function acceptInviteInner(formData: FormData): Promise<AcceptOutcome> {
 
   const isNewAccount = Boolean(created?.user);
 
-  /* Provisioning happens only for an account this acceptance just created.
-   *
-   * The other branch is where the hole was. Reaching it means the address
-   * already had an account, which means the person redeeming the token has
-   * proved nothing about it — no password, no session, no second factor — and
-   * yet `role`, `partner_company_id` and the submitted `first_name` /
-   * `last_name` were all written onto it anyway. `acceptIntake` auto-issues a
-   * `customer` invitation to every claimant, so a contractor with a `partner`
-   * account who files a claim on his own house was sent one addressed to the
-   * account he already had: accepting it set his role to `customer`, nulled
-   * his `partner_company_id` — which is what
-   * `private.current_partner_company_id()` joins through, so his firm's whole
-   * portal went with it — and let whoever held the link retype his name. The
-   * same shape applies to a staff address. No privilege is gained, but a
-   * silent demotion by bearer token is not something an invitation is allowed
-   * to do.
-   *
-   * So an existing account keeps everything it has, and the invitation is
-   * honoured by the one act that is purely additive: linking the claimant row
-   * to the user, below. Being a claimant is what
-   * `private.is_claim_customer()` reads, and it does not consult the role — so
-   * the claim access the invitation was for is granted without the account
-   * being rewritten to get it.
-   *
-   * Role still comes from the invite row and from nowhere else. It is never
-   * read from the form, from user_metadata, or from anything else the invitee
-   * controls (spec §4). `guard_profile_privileges()` refuses this write for
-   * any caller that is not the service role or an active owner.
-   */
-  let keptExistingRole: string | null = null;
-
-  if (!isNewAccount) {
-    const { data: existing } = await admin
-      .from("profiles")
-      .select("role")
-      .eq("id", userId)
-      .maybeSingle();
-
-    // Only worth telling them about when the invitation asked for something
-    // their account is not. An existing homeowner accepting a second customer
-    // invitation has nothing to be told.
-    keptExistingRole =
-      existing && existing.role !== invite.role ? existing.role : null;
-  }
-
+  // The transaction rechecks roles under a lock and links only a compatible account.
   const { data: finalized, error: finalizeError } = await admin.rpc(
     "finalize_invite_acceptance",
     {
@@ -346,14 +331,10 @@ async function acceptInviteInner(formData: FormData): Promise<AcceptOutcome> {
   const inviteCreatedAccount = finalized.account_origin === "invite_created";
 
   if (!isNewAccount) {
-    /* An existing account keeps its own role, so it keeps its own landing
-       page. Sending a partner rep to `/portal` because the invitation said
-       `customer` would answer a correct sign-in with a 404. */
-    const kept = isAppRole(keptExistingRole) ? keptExistingRole : null;
     return {
       kind: "existing_account",
       destination: landingPathFor(effectiveRole),
-      notice: kept ? "invite-linked" : "invite-accepted",
+      notice: "invite-accepted",
     };
   }
 

@@ -39,6 +39,19 @@ type FunctionOverrides = {
     | "p_partner_company_id"
     | "p_policy_number"
   >;
+  accept_reviewed_intake: NullableArgs<
+    "accept_reviewed_intake",
+    | "p_carrier"
+    | "p_carrier_tenure"
+    | "p_lor_contract_type"
+    | "p_new_partner_name"
+    | "p_note"
+    | "p_partner_company_id"
+    | "p_policy_number"
+  >;
+  staff_claims_search: Omit<Functions["staff_claims_search"], "Returns"> & {
+    Returns: FunctionOverrides["staff_claims_projection"]["Returns"];
+  };
   // 20260815190000: cleanup may precede creation of a claim row.
   enqueue_storage_cleanup_exact: NullableArgs<
     "enqueue_storage_cleanup_exact",

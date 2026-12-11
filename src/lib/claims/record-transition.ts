@@ -95,17 +95,20 @@ export async function recordTransition(
   }
 
   const visibility = visibilityForStatus(record.to);
-  const body = record.note
-    ? `Status changed to ${STATUS_LABEL[record.to]}. ${record.note}`
-    : `Status changed to ${STATUS_LABEL[record.to]}.`;
-
-  const { error: eventError } = await supabase.from("claim_events").insert({
+  const milestone = `Status changed to ${STATUS_LABEL[record.to]}.`;
+  const event = {
     claim_id: record.claimId,
-    type: "status",
-    body,
+    type: "status" as const,
+    body: milestone,
     author_id: record.actorId,
     visibility,
-  });
+  };
+
+  // Keep the partner milestone and any homeowner note in one atomic insert.
+  const entries = record.note && visibility === "shared"
+    ? [event, { ...event, type: "note" as const, visibility: "customer" as const, body: record.note }]
+    : [{ ...event, body: record.note ? `${milestone} ${record.note}` : milestone }];
+  const { error: eventError } = await supabase.from("claim_events").insert(entries);
 
   if (eventError) {
     console.error("[claims] feed event insert failed", eventError.message);

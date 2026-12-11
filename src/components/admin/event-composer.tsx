@@ -2,7 +2,7 @@
 
 import { useActionState, useState } from "react";
 import { postClaimEvent } from "@/lib/actions/claims";
-import { idleState, resilient } from "@/lib/actions/types";
+import { idleState, resilient, type FormState } from "@/lib/actions/types";
 import { cx } from "@/lib/cx";
 import {
   ActionFeedback,
@@ -34,16 +34,31 @@ const AUDIENCE: { value: Visibility; label: string; caption: string }[] = [
  * reply exists in response to a question somebody asked and answering it
  * privately answers nobody.
  */
-export function EventComposer({
-  claimId,
-  canPostShared,
-  replyTo,
-}: {
+type ComposerProps = {
   claimId: string;
   canPostShared: boolean;
   replyTo?: { id: string; body: string } | null;
-}) {
+  unavailable?: boolean;
+};
+
+export function EventComposer(props: ComposerProps) {
   const [state, formAction] = useActionState(resilient(postClaimEvent), idleState);
+  return (
+    <form action={formAction} noValidate>
+      {props.unavailable ? null : (
+        <EntryFields key={props.replyTo?.id ?? "entry"} {...props} state={state} />
+      )}
+      <ActionFeedback state={state} />
+    </form>
+  );
+}
+
+function EntryFields({
+  claimId,
+  canPostShared,
+  replyTo,
+  state,
+}: ComposerProps & { state: FormState }) {
   const [visibility, setVisibility] = useState<Visibility>(
     replyTo ? "customer" : "internal",
   );
@@ -52,17 +67,21 @@ export function EventComposer({
     (option) =>
       canPostShared || (option.value !== "partner" && option.value !== "shared"),
   );
+  const answering = Boolean(replyTo && visibility === "customer");
   const active = AUDIENCE.find((option) => option.value === visibility);
 
   return (
-    <form action={formAction} noValidate>
+    <>
       <input type="hidden" name="claimId" value={claimId} />
       <input type="hidden" name="visibility" value={visibility} />
-      <input type="hidden" name="isReply" value={replyTo ? "true" : "false"} />
+      {answering ? <input type="hidden" name="replyToId" value={replyTo?.id} /> : null}
 
       {replyTo ? (
         <p className="mb-[11px] border-l-2 border-accent/45 py-[2px] pl-[10px] text-[12.5px] leading-[1.6] text-ink/55">
-          Replying to: <span className="text-ink/72">{replyTo.body}</span>
+          {answering
+            ? "Replying to the homeowner"
+            : "This entry leaves the question open. Choose Homeowner to reply."}
+          <span className="mt-1 block text-ink/72">{replyTo.body}</span>
         </p>
       ) : null}
 
@@ -129,7 +148,7 @@ export function EventComposer({
           defaultValue={state.values?.body ?? ""}
           error={state.fieldErrors?.body}
           placeholder={
-            replyTo
+            answering
               ? "Answer the question in plain terms."
               : "What happened, what you did, what comes next."
           }
@@ -139,11 +158,9 @@ export function EventComposer({
 
       <div className="mt-[13px]">
         <SubmitButton pendingLabel="Posting…">
-          {replyTo ? "Post reply" : "Post entry"}
+          {answering ? "Post reply" : "Post entry"}
         </SubmitButton>
       </div>
-
-      <ActionFeedback state={state} />
-    </form>
+    </>
   );
 }

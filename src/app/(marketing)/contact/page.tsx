@@ -33,7 +33,10 @@ const DETAIL_LABEL =
   "m-0 mb-[10px] text-[11px] uppercase leading-[1.55] tracking-[0.18em] text-ink/55";
 const DETAIL_BLOCK = "border-t border-ink/11 pt-5";
 
-export default function ContactPage() {
+export default async function ContactPage({ searchParams }: {
+  searchParams: Promise<{ interest?: string | string[] }>;
+}) {
+  const contractor = (await searchParams).interest === "contractor";
   return (
     <>
       <PageGlow />
@@ -41,11 +44,12 @@ export default function ContactPage() {
       <Section space="none" className="pt-[clamp(64px,8vw,112px)]">
         <SectionKicker label="Contact" className="mb-[26px]" />
         <h1 className="m-0 max-w-[16ch] text-display-3 font-medium leading-[1.05] tracking-[-0.035em]">
-          Start your free claim review.
+          {contractor ? "Partner with CMG." : "Start your free claim review."}
         </h1>
         <p className="mt-7 max-w-[56ch] text-lede leading-[1.7] text-ink/85">
-          Tell us what happened and we&apos;ll call you back within one business day. If the
-          damage is urgent, call — the line is answered around the clock.
+          {contractor
+            ? "Tell us about your company and the area you serve. We’ll call within one business day. No homeowner or policy details are needed."
+            : "Tell us what happened and we’ll call you back within one business day. If the damage is urgent, call us at any time."}
         </p>
       </Section>
 
@@ -99,15 +103,17 @@ export default function ContactPage() {
           </div>
 
           <p className="m-0 text-[15px] leading-[1.7]">
-            Ready to move?{" "}
-            <ProseLink href={claimHref}>Complete the claim intake →</ProseLink>
+            {contractor ? "Working with a homeowner? " : "Ready to move? "}
+            <ProseLink href={claimHref}>
+              {contractor ? "Refer a claim →" : "Complete the claim intake →"}
+            </ProseLink>
           </p>
         </div>
 
-        <ContactForm />
+        <ContactForm key={contractor ? "contractor" : "review"} contractor={contractor} />
       </Section>
 
-      <Section space="none" className="pb-[clamp(72px,9vw,120px)]">
+      {!contractor && <Section space="none" className="pb-[clamp(72px,9vw,120px)]">
         <SectionKicker label="Common questions" className="mb-[34px]" />
         {/* The prototype's 820px, restored. The row is the structure —
             question at the left edge, chevron at the right — and at the full
@@ -133,7 +139,7 @@ export default function ContactPage() {
             paperwork. Your job is to approve the settlement.
           </FaqItem>
         </div>
-      </Section>
+      </Section>}
     </>
   );
 }

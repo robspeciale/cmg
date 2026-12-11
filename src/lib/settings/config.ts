@@ -142,6 +142,11 @@ export type IntegrationEnvironment = {
   outboxDue: number | null;
   /** Held rows need review before any delivery. Null means count unavailable. */
   outboxHeld: number | null;
+  outboxFailed: number | null;
+  outboxDead: number | null;
+  outboxSent: number | null;
+  outboxOldestMs: number | null;
+  outboxCutoffDays: number;
   staffRecipientConfigured: boolean | null;
   turnstileSiteKey: string | null;
   turnstileSecretKey: string | null;
@@ -157,10 +162,7 @@ export type IntegrationEnvironment = {
 export function buildIntegrations(env: IntegrationEnvironment): Integration[] {
   return [
     supabaseIntegration(env.supabase),
-    resendIntegration(
-      env.resendApiKey, env.emailFrom, env.outboxDue,
-      env.outboxHeld, env.staffRecipientConfigured,
-    ),
+    resendIntegration(env),
     turnstileIntegration(env.turnstileSiteKey, env.turnstileSecretKey),
     esignIntegration(env.esign),
   ];
@@ -207,77 +209,70 @@ function supabaseIntegration(probe: SupabaseProbe): Integration {
   };
 }
 
-/**
- * The backlog is a fact about this environment in the same way the round-trip
- * time is, and it is the one an owner running without a key actually needs: "no
- * mail leaves the system" is a sentence, and "no mail leaves the system, 47
- * notifications are waiting" is a decision.
- */
-function resendIntegration(
-  apiKey: string | null,
-  from: string | null,
-  due: number | null,
-  held: number | null,
-  staffRecipientConfigured: boolean | null,
-): Integration {
+function ageLabel(ms: number) {
+  if (ms < 60_000) return "under one minute";
+  const minutes = Math.floor(ms / 60_000);
+  if (minutes < 60) return minutes === 1 ? "1 minute" : `${minutes} minutes`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return hours === 1 ? "1 hour" : `${hours} hours`;
+  const days = Math.floor(hours / 24);
+  return days === 1 ? "1 day" : `${days} days`;
+}
+
+function mailCount(label: string, count: number | null): IntegrationFact {
+  return {
+    label,
+    value: count === null ? "could not be read" : count === 1 ? "1 notification" : `${count} notifications`,
+    quiet: count === 0,
+  };
+}
+
+function resendIntegration(env: IntegrationEnvironment): Integration {
+  const {
+    resendApiKey, emailFrom, staffRecipientConfigured, outboxDue, outboxOldestMs,
+    outboxHeld, outboxFailed, outboxDead, outboxSent, outboxCutoffDays,
+  } = env;
+  const unreadable = [outboxDue, outboxHeld, outboxFailed, outboxDead, outboxSent].includes(null) ||
+    (outboxDue !== 0 && outboxOldestMs === null);
+  const expired = outboxCutoffDays > 0 && outboxOldestMs !== null &&
+    outboxOldestMs > outboxCutoffDays * 86_400_000;
   const facts: IntegrationFact[] = [
-    { label: "From address", value: from ?? "not set", quiet: from === null },
-    {
-      label: "Waiting to send",
-      value:
-        due === null
-          ? "could not be read"
-          : due === 1
-            ? "1 notification"
-            : `${due} notifications`,
-      quiet: due === 0,
-    },
-    {
-      label: "Notifications held for review",
-      value: held === null
-        ? "could not be read"
-        : held === 1 ? "1 notification" : `${held} notifications`,
-      quiet: held === 0,
-    },
+    { label: "From address", value: emailFrom ?? "not set", quiet: emailFrom === null },
+    mailCount("Waiting to send", outboxDue),
+    { label: "Oldest waiting", value: outboxDue === 0 ? "none"
+      : outboxOldestMs === null ? "could not be read" : ageLabel(outboxOldestMs) },
+    mailCount("Notifications held for review", outboxHeld),
+    mailCount("Failed attempts awaiting retry or review", outboxFailed),
+    mailCount("Stopped or expired", outboxDead),
+    mailCount("Accepted by provider", outboxSent),
+    { label: "Queue age limit", value: outboxCutoffDays === 0 ? "off"
+      : outboxCutoffDays === 1 ? "1 day" : `${outboxCutoffDays} days` },
   ];
 
-  if (!apiKey) {
-    return {
-      key: "resend",
-      name: "Resend",
-      state: "absent",
-      headline: "No API key, so no mail leaves the system.",
-      /* This used to say the queue was "still retried". It is not, and the
-         difference matters: the sweeper deliberately claims nothing without a
-         key, because claiming would spend an attempt on every pass and walk the
-         whole backlog to `dead` in five sweeps — destroying the record of what
-         was owed, which is the only reason the table exists. */
-      detail:
-        "Notifications are still written to the outbox and held there, so nothing is lost. The cron sweep leaves them alone rather than spending retries it cannot make, so none of them will expire while the key is missing — they send once one is set. Invitations fall back to a link the screen hands you to pass on yourself. Alerts without a staff recipient need a reviewed correction before delivery.",
-      facts,
-    };
-  }
-
-  if (!staffRecipientConfigured || held === null || held > 0) {
-    return {
-      key: "resend",
-      name: "Resend",
-      state: "attention",
-      headline: "Notifications need review.",
-      detail: staffRecipientConfigured === null
-        ? "The staff recipient policy could not be checked. Review held notifications before any delivery."
-        : "Check the staff email setting and review held notifications before any delivery. Changing the setting does not update queued recipients.",
-      facts,
-    };
-  }
+  const warnings = [
+    unreadable && "Some mail counts or dates could not be read. Recheck the connection.",
+    staffRecipientConfigured === null && "The staff recipient policy could not be checked.",
+    staffRecipientConfigured === false && "Check the staff inbox setting.",
+    !!outboxHeld && "Review held messages before sending. Changing the inbox does not release them.",
+    !!outboxFailed && "Check failed attempts before the next retry.",
+    !!outboxDead && "Review stopped messages. The system will not retry them.",
+    expired && "The oldest waiting message is past the queue age limit.",
+  ].filter(Boolean);
+  const detail = [
+    !resendApiKey && "Messages stay in the queue while sending is off.",
+    ...warnings,
+    "Waiting includes held messages and failed attempts. Provider acceptance does not confirm inbox delivery.",
+    outboxCutoffDays > 0 && "The next send attempt stops messages older than the age limit. Invitations may expire sooner.",
+  ].filter(Boolean).join(" ");
 
   return {
     key: "resend",
     name: "Resend",
-    state: "ready",
-    headline: "Configured — notifications are delivered.",
-    detail:
-      "The outbox attempts delivery after each write. The recovery job runs daily. Retry delays are minimum waits of 1, 5, 25, and 125 minutes. Retries wait for a later daily run and available batch space. Failed messages can wait several days. A message becomes dead after its fifth failed attempt.",
+    state: warnings.length ? "attention" : resendApiKey ? "ready" : "absent",
+    headline: !resendApiKey ? "Sending is off. No API key is configured."
+      : warnings.length ? "Sending is configured. Check the queue."
+      : "Sending is configured.",
+    detail,
     facts,
   };
 }

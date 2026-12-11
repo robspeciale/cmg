@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const stub = vi.hoisted(() => ({
-  checkFormRateLimits: vi.fn(async () => false),
+  checkFormRateLimits: vi.fn<() => Promise<boolean | null>>(async () => false),
   verifyTurnstile: vi.fn(async () => ({ ok: true as const })),
 }));
 
@@ -63,7 +63,20 @@ describe("public form abuse gates", () => {
 
       expect(state.status).toBe("error");
       expect(state.message).toMatch(/several submissions/i);
+      expect(state.message).toMatch(/one hour/i);
       expect(stub.checkFormRateLimits).toHaveBeenCalledOnce();
+      expect(stub.verifyTurnstile).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([["contact", submitContact], ["intake", submitIntake]] as const)(
+    "refuses %s during an outage without blaming the user or checking verification",
+    async (_name, action) => {
+      stub.checkFormRateLimits.mockResolvedValueOnce(null);
+      const result = await action(idleState, form());
+      expect(result.status).toBe("error");
+      expect(result.message).toMatch(/try again/i);
+      expect(result.message).not.toMatch(/several submissions/i);
       expect(stub.verifyTurnstile).not.toHaveBeenCalled();
     },
   );

@@ -136,17 +136,23 @@ export default async function HistoryPage({
       .from("claim_status_history")
       .select("id", { count: "exact", head: true })
       .eq("claim_id", id),
-    trailQuery ?? Promise.resolve({ data: [] }),
+    trailQuery ?? Promise.resolve({ data: [], error: null }),
     can.isOwner
       ? supabase
           .from("audit_log")
           .select("id", { count: "exact", head: true })
           .or(claimScopeClause(id))
-      : Promise.resolve({ count: 0 }),
+      : Promise.resolve({ count: 0, error: null }),
   ]);
 
-  const movesPage = pageSlice(moves.data ?? [], PAGE_SIZE, movesReversed);
-  const movesTotal = movesCount.count ?? movesPage.rows.length;
+  if (
+    moves.error || !moves.data || movesCount.error || movesCount.count === null ||
+    trail.error || !trail.data || trailCount.error || trailCount.count === null
+  ) {
+    throw new Error("Unable to load claim history.");
+  }
+  const movesPage = pageSlice(moves.data, PAGE_SIZE, movesReversed);
+  const movesTotal = movesCount.count;
   const movesLinks = pageCursors({
     ids: movesPage.rows.map((row) => formatTimeCursor(timeCursorFrom(row))),
     hasMore: movesPage.hasMore,
@@ -154,8 +160,8 @@ export default async function HistoryPage({
     cameFromCursor: movesCursor !== null,
   });
 
-  const trailPage = pageSlice(trail.data ?? [], PAGE_SIZE, trailAscending);
-  const trailTotal = trailCount.count ?? trailPage.rows.length;
+  const trailPage = pageSlice(trail.data, PAGE_SIZE, trailAscending);
+  const trailTotal = trailCount.count;
   const trailLinks = pageCursors({
     ids: trailPage.rows.map((row) => row.id),
     hasMore: trailPage.hasMore,

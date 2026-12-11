@@ -167,7 +167,7 @@ export default async function ClaimOverviewPage({
               answers it there — so the answer stays with the file.
             </p>
             <Link
-              href={`/portal/claims/${id}/activity`}
+              href={`/portal/claims/${id}/activity#ask-question`}
               className="mt-[16px] inline-flex min-h-[44px] items-center rounded-md border border-accent px-[20px] text-sm leading-[1.2] font-medium text-accent no-underline transition-colors duration-200 hover:bg-accent/12 active:bg-accent/22"
             >
               Ask a question

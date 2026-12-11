@@ -19,7 +19,7 @@ export type PortalTab = { href: string; label: string; count?: number };
  * Overview is matched exactly, because every other tab path starts with the
  * claim root and a prefix match would light Overview on all of them.
  */
-export function ClaimTabs({ tabs, root }: { tabs: PortalTab[]; root: string }) {
+export function ClaimTabs({ tabs, root, query = "" }: { tabs: PortalTab[]; root: string; query?: string }) {
   const pathname = usePathname();
 
   return (
@@ -32,7 +32,7 @@ export function ClaimTabs({ tabs, root }: { tabs: PortalTab[]; root: string }) {
             return (
               <li key={tab.href} className="flex">
                 <Link
-                  href={tab.href}
+                  href={tab.href + query}
                   aria-current={active ? "page" : undefined}
                   className={cx(
                     "relative flex min-h-[44px] items-center gap-[7px] whitespace-nowrap px-[13px] text-[14.5px] leading-[1.4] no-underline",

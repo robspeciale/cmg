@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { randomUUID } from "node:crypto";
 import { Panel, PanelBody } from "@/components/admin/admin-shell";
 import { Fact, FactList } from "@/components/admin/data-table";
@@ -28,6 +29,10 @@ export default async function ClaimOverviewPage({
   const esign = esignCapabilities();
 
   const supabase = await createClient();
+  const letterFee = can.canManage && (claim.status === "under_review" || claim.status === "lor_sent")
+    ? await supabase.from("claim_financials").select("fee_percent").eq("claim_id", id).maybeSingle()
+    : null;
+  if (letterFee?.error) throw new Error("Unable to verify the letter fee.");
   const allowed = await legalTransitions(supabase, claim.status);
   const [blocked, adjusters] = await Promise.all([
     transitionBlocks(supabase, id, allowed),
@@ -39,13 +44,19 @@ export default async function ClaimOverviewPage({
       <div className="grid gap-4">
         <Panel title="Where this claim stands">
           <PanelBody>
-            <StatusAdvance
-              claimId={id}
-              current={claim.status}
-              allowed={allowed.filter((status) => status !== "lor_sent")}
-              blocked={blocked}
-              canManage={can.canManage}
-            />
+            {claim.status === "new_intake" ? (
+              <Link className="tap-block text-accent underline" href={`/admin/intake?claim=${id}`}>
+                Review this submission in Intake
+              </Link>
+            ) : (
+              <StatusAdvance
+                claimId={id}
+                current={claim.status}
+                allowed={allowed.filter((status) => status !== "lor_sent")}
+                blocked={blocked}
+                canManage={can.canManage}
+              />
+            )}
           </PanelBody>
         </Panel>
 
@@ -126,6 +137,13 @@ export default async function ClaimOverviewPage({
       <div className="grid gap-4">
         <Panel title="Letter of representation">
           <PanelBody>
+            {letterFee ? (
+              <p className="mb-3 text-sm">
+                {letterFee.data?.fee_percent == null ? "No fee saved." : `Letter fee from Financials is ${letterFee.data.fee_percent}%.`}{" "}
+                <Link href={`/admin/claims/${id}/financials`} className="text-accent underline">Check the fee</Link>{" "}
+                and <Link href={`/admin/claims/${id}/claimants`} className="text-accent underline">confirm signer contact details</Link> before sending.
+              </p>
+            ) : null}
             <ESignPanel
               claimId={id}
               requestId={randomUUID()}

@@ -42,13 +42,75 @@ afterEach(() => {
   else Reflect.deleteProperty(HTMLElement.prototype, "scrollIntoView");
 });
 
-function details() {
+function details(skipSecondChoice = false) {
   const firstName = screen.getByLabelText(/First name/) as HTMLInputElement;
   const documents = screen.getByLabelText(/Declarations page/) as HTMLInputElement;
-  return { firstName, documents, form: firstName.closest("form")! };
+  const form = firstName.closest("form")!;
+  const fields = {
+    firstName: "Test", lastName: "Homeowner", phone: "4075550100", email: "test@example.com", initials: "TH",
+    carrier: "Fixture", policyNumber: "TEST-01", carrierTenure: "three_plus_years",
+    lossDate: "2024-02-29", cause: "wind", description: "Roof damage", street: "100 Test Way",
+    city: "Orlando", zip: "32801", requestedAdjuster: "unsure",
+  };
+  for (const [name, value] of Object.entries(fields)) {
+    fireEvent.change(form.querySelector(`[name="${name}"]`)!, { target: { value } });
+  }
+  if (!skipSecondChoice) fireEvent.click(form.querySelector('[name="hasSecondPolicyholder"][value="no"]')!);
+  fireEvent.click(form.querySelector('[name="priorRoofClaim"][value="no"]')!);
+  fireEvent.click(form.querySelector('[name="lorContractType"][value="non_emergency"]')!);
+  fireEvent.click(form.querySelector('[name="consent"]')!);
+  return { firstName, documents, form };
 }
 
 describe("intake form direct upload", () => {
+  it("focuses the first unanswered radio and describes the error without spending a submission", () => {
+    render(<IntakeForm />);
+    const { form } = details(true);
+    fireEvent.submit(form);
+    const radio = form.querySelector('[name="hasSecondPolicyholder"]')!;
+    expect(document.activeElement).toBe(radio);
+    expect(radio.hasAttribute("aria-invalid")).toBe(false);
+    expect(radio.closest("fieldset")?.getAttribute("aria-invalid")).toBe("true");
+    expect(document.getElementById(radio.getAttribute("aria-describedby")!)?.textContent).toContain("Choose an answer");
+    expect(start).not.toHaveBeenCalled();
+  });
+
+  it("keeps the draft and the verification challenge until a token is ready", () => {
+    render(<IntakeForm />);
+    const { form, firstName } = details();
+    form.querySelector('[name="cf-turnstile-response"]')!.remove();
+    fireEvent.submit(form);
+    expect(screen.getByRole("alert").textContent).toContain("verification");
+    expect(firstName.value).toBe("Test");
+    expect(screen.getByTestId("verification").getAttribute("data-reset")).toBe("0");
+    expect(start).not.toHaveBeenCalled();
+  });
+
+  it("offers a direct intake before collecting answers on a malformed link", () => {
+    render(<IntakeForm referralCode="invalid" />);
+    expect(screen.getByRole("alert").textContent).toContain("referral link");
+    expect(screen.getByLabelText(/First name/).matches(":disabled")).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "Continue without a referral" }));
+    expect(screen.getByLabelText(/First name/).matches(":disabled")).toBe(false);
+    expect(start).not.toHaveBeenCalled();
+  });
+
+  it("lets the user drop an unavailable referral without losing answers or files", async () => {
+    start.mockResolvedValueOnce({ status: "error", fieldErrors: { vendorReferralCode: "Unavailable" } });
+    render(<IntakeForm referralCode="40000000-0000-4000-a000-000000000001" />);
+    const { form, firstName, documents } = details();
+    const file = new File(["scan"], "scan.pdf", { type: "application/pdf" });
+    fireEvent.change(documents, { target: { files: [file] } });
+    fireEvent.submit(form);
+    fireEvent.click(await screen.findByRole("button", { name: "Continue without a referral" }));
+    expect(firstName.value).toBe("Test");
+    expect(documents.files?.[0]).toBe(file);
+    fireEvent.submit(form);
+    await screen.findByText("Intake received.");
+    expect(start.mock.calls[1][1].get("vendorReferralCode")).toBe("");
+    expect(put).toHaveBeenCalledTimes(1);
+  });
+
   it.each([false, true])("submits separate contractor details with files=%s", async (hasFile) => {
     render(<IntakeForm referralCode="40000000-0000-4000-a000-000000000001" />);
     const { firstName, documents, form } = details();
@@ -96,6 +158,9 @@ describe("intake form direct upload", () => {
     fireEvent.change(firstName, { target: { value: "Test Homeowner" } });
     fireEvent.click(screen.getAllByRole("radio", { name: "Yes" })[0]);
     fireEvent.change(screen.getByLabelText(/Second person's first name/), { target: { value: "Second" } });
+    fireEvent.change(screen.getByLabelText(/Second person's last name/), { target: { value: "Test" } });
+    fireEvent.change(screen.getByLabelText(/Second person's email/), { target: { value: "second@example.com" } });
+    fireEvent.change(screen.getByLabelText(/Second person's initials/), { target: { value: "ST" } });
     fireEvent.change(documents, { target: { files: [file] } });
     fireEvent.submit(form);
     await waitFor(() => expect(screen.getByRole("alert").textContent).toContain("1 field"));

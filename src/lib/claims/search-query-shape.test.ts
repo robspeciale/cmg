@@ -10,13 +10,13 @@ describe("admin claims search query shape", () => {
     );
     const filterSource = readFileSync(resolve("src/lib/claims/search.ts"), "utf8");
 
-    expect(pageSource).toContain('.rpc("staff_claims_projection")');
-    expect(pageSource).toContain('.rpc("staff_claims_projection", undefined, {');
-    expect(pageSource).toContain('count: "exact"');
-    expect(pageSource).toContain("head: true");
-    expect(filterSource).toContain(
-      '.ilike("search_text", `%${filters.search}%`)',
-    );
+    expect(pageSource).toContain('.rpc("staff_claims_search", args)');
+    expect(pageSource).toContain('.rpc("staff_claims_search", args, { count: "exact" })');
+    expect(pageSource).toContain("p_query: filters.search");
+    expect(pageSource).toContain('p_needs_reassignment: filters.adjusterId === "needs-reassignment"');
+    expect(pageSource).not.toContain("head: true");
+    expect(pageSource).not.toContain('params.set("q"');
+    expect(filterSource).not.toContain('.ilike(');
     expect(pageSource).not.toContain('.from("claims")');
     expect(pageSource).not.toContain("profiles!claims_assigned_adjuster_id_fkey");
     expect(pageSource).not.toContain("partner_companies!claims_partner_company_id_fkey");

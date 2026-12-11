@@ -23,6 +23,20 @@ describe("validateUploads", () => {
     expect(result).toEqual({ ok: true, files: [] });
   });
 
+  it("names every empty attachment even alongside a valid file", () => {
+    const result = validateUploads([
+      fileOf("policy.pdf", "application/pdf", 0),
+      fileOf("photo.jpg", "image/jpeg"),
+      fileOf("scan.pdf", "", 0),
+    ]);
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.message).toContain('"policy.pdf" and "scan.pdf" are empty');
+      expect(result.message).toContain("replace");
+      expect(result.message).not.toContain("photo.jpg");
+    }
+  });
+
   it.each(Object.entries(ALLOWED_MIME_TYPES))(
     "accepts %s and maps it to .%s",
     (mime, extension) => {

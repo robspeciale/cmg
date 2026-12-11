@@ -72,9 +72,12 @@ export default async function DocumentsPage({
       .eq("claim_id", id),
   ]);
 
-  const page = pageSlice(documents.data ?? [], PAGE_SIZE, reversed);
+  if (documents.error || !documents.data || count.error || count.count === null) {
+    throw new Error("Unable to load documents.");
+  }
+  const page = pageSlice(documents.data, PAGE_SIZE, reversed);
   const rows = page.rows;
-  const total = count.count ?? rows.length;
+  const total = count.count;
 
   const { olderThan: nextCursor, newerThan: prevCursor } = pageCursors({
     ids: rows.map((document) => formatTimeCursor(timeCursorFrom(document))),

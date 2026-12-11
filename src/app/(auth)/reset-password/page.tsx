@@ -30,7 +30,7 @@ export default async function ResetPasswordPage() {
           : "Choose a new password for your account."
       }
       width="md"
-      footer="After you save it, every device signed in to this account is signed out. Sign in again with the new password."
+      footer="Sign in again with your new password. Other devices may stay signed in until their current access expires."
     >
       <ResetPasswordForm email={recovery.email} needsCode={recovery.needsCode} />
     </AuthShell>

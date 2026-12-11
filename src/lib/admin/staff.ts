@@ -19,6 +19,7 @@ export type StaffMember = {
   mfaEnrolled: boolean;
   lastSignInAt: string | null;
   createdAt: string;
+  assignedClaims: number;
 };
 
 export type PendingStaffInvite = {
@@ -51,6 +52,28 @@ export async function loadStaffRoster(
   return data
     .filter((row) => isStaffAppRole(row.role))
     .map((row) => ({ id: row.id, role: row.role, isActive: row.is_active }));
+}
+
+export async function loadPendingStaffInvites(
+  supabase: SupabaseClient<Database>,
+): Promise<PendingStaffInvite[]> {
+  const rows = await collectPostgrestPages((from, to) =>
+    supabase
+      .from("invites")
+      .select("id, email, role, expires_at")
+      .in("role", ["adjuster", "assistant"])
+      .is("accepted_at", null)
+      .gt("expires_at", new Date().toISOString())
+      .order("created_at", { ascending: false })
+      .order("id", { ascending: false })
+      .range(from, to),
+  );
+  return rows.map((row) => ({
+    id: row.id,
+    email: row.email,
+    role: row.role,
+    expiresAt: row.expires_at,
+  }));
 }
 
 export type StaffDirectory = {
@@ -119,21 +142,34 @@ export async function loadStaffDirectory(
         .select("id", { count: "exact", head: true })
         .in("role", [...STAFF_ROLES])
         .eq("is_active", true),
-      collectPostgrestPages((rangeFrom, rangeTo) =>
-        supabase
-          .from("invites")
-          .select("id, email, role, expires_at")
-          .in("role", ["adjuster", "assistant"])
-          .is("accepted_at", null)
-          .gt("expires_at", new Date().toISOString())
-          .order("created_at", { ascending: false })
-          .order("id", { ascending: false })
-          .range(rangeFrom, rangeTo),
-      ),
+      loadPendingStaffInvites(supabase),
       loadUserDirectory(),
     ]);
 
-  const members: StaffMember[] = (profilesResult.data ?? [])
+  if (
+    profilesResult.error || !profilesResult.data || profilesResult.count === null ||
+    activeResult.error || activeResult.count === null
+  ) {
+    throw new Error("Unable to load staff.");
+  }
+
+  // The claims table grants SELECT only on safe columns, so embedding an
+  // aggregate under profiles fails. Fetch just this page's assignment IDs.
+  const ids = profilesResult.data.map((row) => row.id);
+  const assignments = ids.length === 0 ? [] : await collectPostgrestPages((start, end) =>
+    supabase
+      .from("claims")
+      .select("assigned_adjuster_id")
+      .in("assigned_adjuster_id", ids)
+      .order("id")
+      .range(start, end),
+  );
+  const counts = new Map<string, number>();
+  for (const { assigned_adjuster_id: id } of assignments) {
+    if (id) counts.set(id, (counts.get(id) ?? 0) + 1);
+  }
+
+  const members: StaffMember[] = profilesResult.data
     .filter((row) => isStaffAppRole(row.role))
     .map((row) => {
       const account = directory.get(row.id);
@@ -150,6 +186,7 @@ export async function loadStaffDirectory(
         mfaEnrolled: account?.mfaEnrolled ?? false,
         lastSignInAt: account?.lastSignInAt ?? null,
         createdAt: row.created_at,
+        assignedClaims: counts.get(row.id) ?? 0,
       };
     });
 
@@ -157,17 +194,12 @@ export async function loadStaffDirectory(
 
   return {
     members,
-    pendingInvites: invitesResult.map((row) => ({
-      id: row.id,
-      email: row.email,
-      role: row.role,
-      expiresAt: row.expires_at,
-    })),
+    pendingInvites: invitesResult,
     activeOwnerIds: roster
       .filter((row) => row.role === "owner" && row.is_active)
       .map((row) => row.id),
-    total: profilesResult.count ?? members.length,
-    activeTotal: activeResult.count ?? 0,
+    total: profilesResult.count,
+    activeTotal: activeResult.count,
     unenrolledTotal: roster.filter(
       (row) => row.is_active && !(directory.get(row.id)?.mfaEnrolled ?? false),
     ).length,

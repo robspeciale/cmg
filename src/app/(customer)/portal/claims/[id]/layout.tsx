@@ -72,6 +72,9 @@ export default async function ClaimLayout({
   ]);
 
   const root = `/portal/claims/${id}`;
+  // Counts are optional. A failed badge must not hide a readable claim.
+  const activityCount = events.error ? undefined : events.count ?? undefined;
+  const documentCount = documents.error ? undefined : documents.count ?? undefined;
 
   return (
     <>
@@ -98,8 +101,8 @@ export default async function ClaimLayout({
         root={root}
         tabs={[
           { href: root, label: "Overview" },
-          { href: `${root}/activity`, label: "Activity", count: events.count ?? 0 },
-          { href: `${root}/documents`, label: "Documents", count: documents.count ?? 0 },
+          { href: `${root}/activity`, label: "Activity", count: activityCount },
+          { href: `${root}/documents`, label: "Documents", count: documentCount },
         ]}
       />
 

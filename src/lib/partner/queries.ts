@@ -47,8 +47,8 @@ export async function loadPartnerClaimPage(from: number, to: number): Promise<{
     .order("claim_id", { ascending: false })
     .range(from, to);
 
-  if (error) throw new Error(`Partner claims could not be loaded: ${error.message}`);
-  return { summaries: (data ?? []) as PartnerClaimSummary[], total: count ?? 0 };
+  if (error || !data || count === null) throw new Error("Partner claims could not be loaded.");
+  return { summaries: data as PartnerClaimSummary[], total: count };
 }
 
 export const loadPartnerClaim = cache(
@@ -77,13 +77,12 @@ export const requirePartnerClaim = cache(
 );
 
 export const loadPartnerCompanyProfile = cache(
-  async (): Promise<PartnerCompanyProfile> => {
+  async (): Promise<PartnerCompanyProfile | null> => {
     await requireRole("partner");
     const supabase = await createClient();
     const { data, error } = await supabase.rpc("partner_company_profile").maybeSingle();
 
-    if (error) throw new Error(`Partner company could not be loaded: ${error.message}`);
-    if (!data) notFound();
+    if (error) throw new Error("Partner company could not be loaded.");
     return data;
   },
 );

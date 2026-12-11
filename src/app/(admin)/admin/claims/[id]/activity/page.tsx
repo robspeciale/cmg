@@ -1,3 +1,5 @@
+import Link from "next/link";
+import { collectPostgrestPages } from "@/lib/supabase/collect-pages";
 import type { Metadata } from "next";
 import { EmptyState, Panel, PanelBody } from "@/components/admin/admin-shell";
 import { EventComposer } from "@/components/admin/event-composer";
@@ -70,7 +72,7 @@ export default async function ActivityPage({
 
   if (cursor) query = query.or(timeKeysetClause(reversed ? "asc" : "desc", cursor));
 
-  const [events, count, question, reply] = await Promise.all([
+  const [events, count, questions, replies] = await Promise.all([
     query,
     // The same `count: "exact"` the tab-strip badge reads, so the two numbers on
     // this screen are the same number rather than two measurements of it.
@@ -78,30 +80,38 @@ export default async function ActivityPage({
       .from("claim_events")
       .select("id", { count: "exact", head: true })
       .eq("claim_id", id),
-    // The reply target is a fact about the claim, not about the page: read from
-    // the whole table so page 2 does not offer to answer a different question
-    // from the one page 1 offered.
-    supabase
-      .from("claim_events")
-      .select("id, body, created_at")
-      .eq("claim_id", id)
-      .eq("type", "question")
-      .order("created_at", { ascending: false })
-      .limit(1)
-      .maybeSingle(),
-    supabase
-      .from("claim_events")
-      .select("created_at")
-      .eq("claim_id", id)
-      .eq("type", "reply")
-      .order("created_at", { ascending: false })
-      .limit(1)
-      .maybeSingle(),
+    // Resolve prompts across all pages. Notes and unlinked historical replies
+    // cannot establish which question the homeowner saw answered.
+    collectPostgrestPages((from, to) =>
+      supabase
+        .from("claim_events")
+        .select("id, body")
+        .eq("claim_id", id)
+        .eq("type", "question")
+        .eq("visibility", "customer")
+        .order("created_at", { ascending: false })
+        .order("id", { ascending: false })
+        .range(from, to),
+    ),
+    collectPostgrestPages((from, to) =>
+      supabase
+        .from("claim_events")
+        .select("reply_to_id")
+        .eq("claim_id", id)
+        .eq("type", "reply")
+        .eq("visibility", "customer")
+        .not("reply_to_id", "is", null)
+        .order("id")
+        .range(from, to),
+    ),
   ]);
 
-  const page = pageSlice(events.data ?? [], PAGE_SIZE, reversed);
+  if (events.error || !events.data || count.error || count.count === null) {
+    throw new Error("Unable to load claim activity.");
+  }
+  const page = pageSlice(events.data, PAGE_SIZE, reversed);
   const rows = page.rows;
-  const total = count.count ?? rows.length;
+  const total = count.count;
 
   const { olderThan: nextCursor, newerThan: prevCursor } = pageCursors({
     ids: rows.map((event) => formatTimeCursor(timeCursorFrom(event))),
@@ -111,20 +121,14 @@ export default async function ActivityPage({
   });
 
   const base = `/admin/claims/${id}/activity`;
-  const pageHref = (key: "next" | "prev", value: string) => `${base}?${key}=${value}`;
-
-  // The newest unanswered question, offered to the composer as a reply target.
-  // "Unanswered" is read as "no reply posted after it", which is what a staff
-  // member means by the word — the schema does not thread replies to questions,
-  // and inventing a link would be a schema change to solve a display problem.
-  const newestQuestion = question.data;
-  const newestReply = reply.data;
-  const unanswered =
-    newestQuestion &&
-    (!newestReply ||
-      new Date(newestReply.created_at) < new Date(newestQuestion.created_at))
-      ? { id: newestQuestion.id, body: newestQuestion.body }
-      : null;
+  const answered = new Set(replies.map((row) => row.reply_to_id));
+  const open = questions.filter((question) => !answered.has(question.id));
+  const target = firstParam(raw, "question");
+  const selected = open.find((question) => question.id === target);
+  const unanswered = target ? selected ?? null : open[0] ?? null;
+  const unavailable = Boolean(target && !selected);
+  const pageHref = (key: "next" | "prev", value: string) =>
+    `${base}?${key}=${value}${selected ? `&question=${selected.id}` : ""}`;
 
   return (
     <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_340px] lg:items-start">
@@ -198,6 +202,15 @@ export default async function ActivityPage({
                   <p className="mt-[7px] max-w-[86ch] whitespace-pre-line text-[13.5px] leading-[1.7] text-ink/82">
                     {event.body}
                   </p>
+                  {isQuestion && can.canPostNote && event.visibility === "customer" ? (
+                    answered.has(event.id) ? (
+                      <span className="text-xs text-ink/65">Answered</span>
+                    ) : (
+                      <Link className="text-sm text-accent underline" href={`${base}?question=${event.id}#answer`}>
+                        Answer this question
+                      </Link>
+                    )
+                  ) : null}
                 </li>
               );
             })}
@@ -218,13 +231,30 @@ export default async function ActivityPage({
         )}
       </Panel>
 
-      <div className="grid gap-4">
+      <div id="answer" className="grid scroll-mt-20 gap-4">
         {can.canPostNote ? (
-          <Panel title={unanswered ? "Answer the homeowner" : "Post an entry"}>
+          <Panel title={unavailable ? "Question" : unanswered ? "Answer the homeowner" : "Post an entry"}>
             <PanelBody>
+              {unavailable ? (
+                <div className="mb-3 text-sm">
+                  <p role="status">
+                    {target && answered.has(target)
+                      ? "That question has an answer."
+                      : "That question is no longer available."}
+                  </p>
+                  <Link href={`${base}#answer`} className="tap-block text-accent underline">
+                    {open.length > 0 ? "Review the next open question" : "Post a new entry"}
+                  </Link>
+                </div>
+              ) : null}
+              {!unavailable && open.length > 1 ? (
+                <p className="mb-3 text-sm">{open.length} questions need an answer.</p>
+              ) : null}
               <EventComposer
+                key={target ?? "latest"}
                 claimId={id}
                 canPostShared={can.canPostShared}
+                unavailable={unavailable}
                 replyTo={unanswered}
               />
             </PanelBody>

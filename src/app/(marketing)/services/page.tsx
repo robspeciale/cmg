@@ -92,7 +92,7 @@ export default function ServicesPage() {
             A no-obligation review of your policy and damage &mdash; new, denied
             or settled. We tell you plainly what your claim is worth pursuing and
             what we&apos;d do next.{" "}
-            <ProseLink href={claimHref}>Request one</ProseLink>.
+            <ProseLink href="/contact">Request one</ProseLink>.
           </ServiceRow>
         </div>
       </Section>

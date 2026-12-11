@@ -7,7 +7,9 @@ vi.mock("@/lib/email/outbox", () => ({
   dispatchOutbox: async () => undefined,
 }));
 
-const { visibilityForStatus } = await import("./record-transition");
+const partnerMail = vi.hoisted(() => vi.fn(async () => null));
+vi.mock("./notify", () => ({ notifyPartnerOfStatus: partnerMail }));
+const { recordTransition, visibilityForStatus } = await import("./record-transition");
 const { ALL_STATUSES } = await import("./status");
 
 /**
@@ -16,6 +18,34 @@ const { ALL_STATUSES } = await import("./status");
  * customer in the other, and neither announces itself in the UI.
  */
 describe("visibilityForStatus", () => {
+  it.each(["lor_signed", "filed", "settled", "closed", "denied"] as const)(
+    "publishes only the generic %s milestone to partners",
+    async (to) => {
+      const note = "Message for the homeowner only";
+      const insert = vi.fn(async () => ({ error: null }));
+      const reader = {
+        select: () => reader,
+        eq: () => reader,
+        maybeSingle: async () => ({ data: null }),
+      };
+      const client = {
+        from: (table: string) => table === "claimants" ? reader : { insert },
+      };
+      await recordTransition(client as unknown as Parameters<typeof recordTransition>[0], {
+        from: "under_review", to, claimId: "claim", claimRef: "ref", actorId: "owner", note,
+      });
+      expect(insert).toHaveBeenLastCalledWith([
+        expect.objectContaining({
+          type: "status", visibility: "shared", body: expect.not.stringContaining(note),
+        }),
+        expect.objectContaining({ type: "note", visibility: "customer", body: note }),
+      ]);
+      expect(partnerMail).toHaveBeenLastCalledWith({
+        claimId: "claim", claimRef: "ref", statusLabel: expect.any(String),
+      });
+    },
+  );
+
   it("shares the four milestones plus a denial with the referring partner", () => {
     for (const status of ["lor_signed", "filed", "settled", "closed", "denied"] as const) {
       expect(visibilityForStatus(status), status).toBe("shared");

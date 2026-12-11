@@ -1,5 +1,19 @@
 # Release state — CMG Property Solutions
 
+## Launch review on 2026-12-11
+
+The release branch starts at `950cb27`. At preflight, develop had 37 migrations through `20261029192505`. The CMG hosted project had those 37 and 15 legal and Airtable migrations through `20261115032000`. The latter belong to draft PR #33. Do not replay them. The launch fixes add `staff_search_and_replies`, `invitation_safeguards`, then `confirm_referral_signers`. The hosted project applied these migrations as `20261211221545`, `20261211221600` and `20261211221605`. The release filenames match those versions. All ten affected routine definitions and execution grants matched the tested schema. The six checked tables retained row-level security.
+
+Node 22 passed a clean install, audit with zero findings, type check, lint and production build. The full test run passed 2,061 tests and skipped 67. Database tests passed 1,478 assertions on the branch. The database-backed application run passed 284 tests and skipped live PandaDoc. The temporary stack used an explicit test-only name and port in the local cleanup map. The shipping map is unchanged.
+
+A second local run reproduced all 52 hosted migration versions before applying the three changes. Three old schema expectations failed because they predated the legal stage and service tables. The matching tests from the legal branch plus all new tests passed 1,650 assertions. This release does not activate legal handoffs or Airtable delivery.
+
+All 189 signed-out GET checks passed across the three site modes. Local browser checks covered homeowner preferences, questions, partner referrals, owner MFA, two signers, failed validation, pending invitations, fees and private replies. Test mail stayed local. No live delivery, signing, DNS change or account changes were included.
+
+Require successful GitHub and Vercel checks before merging. GitHub reported no branch protection on develop at preflight. The operator must check these results manually. Keep the previous application deployment available. Repair database issues with a reviewed forward migration. No new backup was authorized. Restore readiness remains unverified.
+
+## Earlier release evidence
+
 Source `76cdc5a` passed exact-head CI `40735491808`. Verify job `122982775518` passed 1,796 tests and skipped 65 in 105.75 seconds; 133 files passed and 17 skipped. Audit, type check, lint, and build passed; audit retained four low findings. The Windows suite passed 1,796 tests and skipped 65 in 514.89 seconds, with exit 0. It used Node 22.22.2 and unchanged default one-worker settings; 133 files passed and 17 skipped.
 
 Earlier head `8b1aecb` failed CI `40734242301`, verify job `122978378239`: 1,792 tests passed, three failed, and 65 skipped in 97.17 seconds. Of 150 files, 132 passed, one failed, and 17 skipped. Audit, type check, and lint passed; the build step skipped. The new exact-head Linux pass supersedes that failure for the repaired source.

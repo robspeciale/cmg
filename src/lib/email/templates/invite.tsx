@@ -11,6 +11,7 @@ export type InvitePayload = {
   /** Company name on a partner invite. */
   companyName?: string;
   expiresInHours: number;
+  expiresAt?: string;
 };
 
 const OPENING: Record<InvitePayload["audience"], string> = {
@@ -56,9 +57,14 @@ function Body({ payload }: { payload: InvitePayload }) {
 }
 
 export function InviteEmail(payload: InvitePayload) {
+  const expiry = payload.expiresAt
+    ? "on " + new Intl.DateTimeFormat("en-US", {
+        dateStyle: "medium", timeStyle: "long", timeZone: "America/New_York",
+      }).format(new Date(payload.expiresAt))
+    : `in ${payload.expiresInHours} hours`;
   return (
     <EmailLayout
-      preview={`${OPENING[payload.audience]} This invitation expires in ${payload.expiresInHours} hours.`}
+      preview={`${OPENING[payload.audience]} This invitation expires ${expiry}.`}
       reason="Sent because CMG Property Solutions invited you to this portal. If you were not expecting it, ignore this email and the invitation will expire on its own."
     >
       <Text style={emailStyles.kicker}>Invitation</Text>
@@ -84,7 +90,7 @@ export function InviteEmail(payload: InvitePayload) {
       </Section>
 
       <Text style={{ ...emailStyles.paragraph, fontSize: "13px" }}>
-        This link works once and expires in {payload.expiresInHours} hours. If it has
+        This link works once and expires {expiry}. If it has
         already expired, ask us to send a new one — we cannot reopen an old link.
       </Text>
     </EmailLayout>

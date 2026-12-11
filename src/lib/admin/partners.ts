@@ -99,7 +99,7 @@ export async function loadPartnerPage(
   ]);
 
   if (
-    listResult.error ||
+    listResult.error || !listResult.data ||
     activeResult.error ||
     listResult.count === null ||
     activeResult.count === null
@@ -110,7 +110,7 @@ export async function loadPartnerPage(
   }
 
   return {
-    companies: (listResult.data ?? []).map((row) => ({
+    companies: listResult.data.map((row) => ({
       id: row.id,
       name: row.name,
       status: row.status,
@@ -272,11 +272,18 @@ export const loadPartnerDetail = cache(async function loadPartnerDetail(
     loadUserDirectory(),
   ]);
 
+  if (
+    companyResult.error || repsResult.error || !repsResult.data || repsResult.count === null ||
+    activeRepsResult.error || activeRepsResult.count === null ||
+    claimsResult.error || !claimsResult.data || claimCountResult.error || claimCountResult.count === null
+  ) {
+    throw new Error("Unable to load company details.");
+  }
   const company = companyResult.data;
   if (!company) notFound();
 
-  const repRows = repsResult.data ?? [];
-  const claimRows = claimsResult.data ?? [];
+  const repRows = repsResult.data;
+  const claimRows = claimsResult.data;
   const claimsHasMore = claimRows.length > PARTNER_CLAIMS_PAGE_SIZE;
   const claimWindow = claimRows.slice(0, PARTNER_CLAIMS_PAGE_SIZE);
 
@@ -289,8 +296,8 @@ export const loadPartnerDetail = cache(async function loadPartnerDetail(
       contactEmail: company.contact_email,
       contactPhone: company.contact_phone,
       notes: company.notes,
-      repCount: repsResult.count ?? repRows.length,
-      claimCount: claimCountResult.count ?? claimWindow.length,
+      repCount: repsResult.count,
+      claimCount: claimCountResult.count,
       createdAt: company.created_at,
       updatedAt: company.updated_at,
       intakeReferralCode: company.intake_referral_code,
@@ -307,8 +314,8 @@ export const loadPartnerDetail = cache(async function loadPartnerDetail(
         lastSignInAt: account?.lastSignInAt ?? null,
       };
     }),
-    repTotal: repsResult.count ?? repRows.length,
-    activeRepTotal: activeRepsResult.count ?? 0,
+    repTotal: repsResult.count,
+    activeRepTotal: activeRepsResult.count,
     pendingInvites: invitesResult.map((row) => ({
       id: row.id,
       email: row.email,
@@ -325,7 +332,7 @@ export const loadPartnerDetail = cache(async function loadPartnerDetail(
         street: row.property_street,
         createdAt: row.created_at,
       })),
-    claimTotal: claimCountResult.count ?? claimWindow.length,
+    claimTotal: claimCountResult.count,
     claimsHasMore,
   };
 });

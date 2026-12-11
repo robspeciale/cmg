@@ -49,7 +49,7 @@ export default async function AdminLayout({ children }: { children: ReactNode })
   return (
     <AdminShell
       identity={{ name, role: session.role }}
-      counts={{ intake: intake.count ?? 0, leads: leads.count ?? 0 }}
+      counts={{ intake: intake.error ? null : intake.count, leads: leads.error ? null : leads.count }}
     >
       {children}
     </AdminShell>

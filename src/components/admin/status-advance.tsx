@@ -198,7 +198,9 @@ export function StatusAdvance({
       <AdminField
         name="note"
         label="Note"
-        hint="optional — the homeowner reads this"
+        hint={activeSelection === "rejected"
+          ? "optional — CMG staff only"
+          : "optional — CMG staff and homeowners only. Partners cannot see this note."}
         className="mt-[15px] max-w-[70ch]"
       >
         {/* Echoed, because a refused move used to discard the sentence the

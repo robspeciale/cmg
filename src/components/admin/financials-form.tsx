@@ -2,7 +2,8 @@
 
 import { useActionState, useState } from "react";
 import { saveClaimFinancials } from "@/lib/actions/claims";
-import { idleState, resilient } from "@/lib/actions/types";
+import { parseFigure } from "@/lib/claims/money-fields";
+import { idleState, resilient, type FormState } from "@/lib/actions/types";
 import { formatMoney } from "@/lib/format";
 import { ActionFeedback, AdminField, AdminInput, AdminTextarea, SubmitButton } from "./form-controls";
 
@@ -13,62 +14,47 @@ import { ActionFeedback, AdminField, AdminInput, AdminTextarea, SubmitButton } f
  * derived for display only — the two stored columns stay the amount and the
  * percent, which is what §4 defines and what the partner projection reads.
  */
-export function FinancialsForm({
-  claimId,
-  settlementAmount,
-  feePercent,
-  feeDefault,
-  notes,
-}: {
+type Figures = {
   claimId: string;
+  updatedAt?: string | null;
   settlementAmount: number | null;
   feePercent: number | null;
   feeDefault: number;
   notes: string | null;
-}) {
+};
+
+export function FinancialsForm(props: Figures) {
   const [state, formAction] = useActionState(resilient(saveClaimFinancials), idleState);
-  const [amount, setAmount] = useState(settlementAmount?.toString() ?? "");
-  const [fee, setFee] = useState((feePercent ?? feeDefault).toString());
-
-  const parsedAmount = Number(amount.replace(/[$,\s]/g, ""));
-  const parsedFee = Number(fee.replace(/[%\s]/g, ""));
-
-  const bothEntered = amount.trim() !== "" && fee.trim() !== "";
-  const amountValid = Number.isFinite(parsedAmount) && parsedAmount >= 0;
-  /* The upper bound is `claim_financials_fee_percent_range` and the server
-     action's own message ("Enter a percentage between 0 and 100"), and it has
-     to be checked here too. Without it, typing 250 produced a correctly
-     flagged field *and* a live row reading "CMG fee $103,125 / To the
-     homeowner -$61,875" — arithmetic on a number the product had just refused,
-     rendered in the same weight as a real figure, next to a homeowner. */
-  const feeValid = Number.isFinite(parsedFee) && parsedFee >= 0 && parsedFee <= 100;
-
-  /* One flag per figure, covering both ways a figure can be unusable: this
-     component's own check, and the server having just refused it. They are
-     separate because the server knows bounds this component does not — the
-     `numeric(12, 2)` ceiling, for one — so a value can pass here and still come
-     back flagged.
-
-     Per-figure rather than the single `rejected` boolean these replaced,
-     because that boolean was only ever asked "did anything fail", and the
-     sentence below has to say *what*. With an unparseable amount AND an
-     out-of-range fee, both fields were correctly marked and the note under the
-     em-dashes named the fee alone — the ternary it was built on had no branch
-     that could mention the amount while the fee was also wrong. Fixing the fee
-     then revealed a second explanation about the amount, in a line whose whole
-     job is to say why the split is not there. */
-  const amountBlocks = !amountValid || Boolean(state.fieldErrors?.settlementAmount);
-  const feeBlocks = !feeValid || Boolean(state.fieldErrors?.feePercent);
-
-  const derivable = bothEntered && !amountBlocks && !feeBlocks;
-  /* Neutralised rather than removed. The row vanishing on the keystroke that
-     makes the input invalid moves the Notes field and the Save button up under
-     the cursor, and says nothing about why. Holding the row with em-dashes
-     keeps the layout still and lets the reason sit where the figures were. */
-  const showDerived = bothEntered || derivable;
-
   return (
     <form action={formAction}>
+      <FigureInputs key={props.updatedAt ?? "new"} {...props} state={state} />
+      <ActionFeedback state={state} />
+    </form>
+  );
+}
+
+function FigureInputs({
+  claimId,
+  updatedAt,
+  settlementAmount,
+  feePercent,
+  feeDefault,
+  notes,
+  state,
+}: Figures & { state: FormState }) {
+  const [amount, setAmount] = useState(settlementAmount?.toString() ?? "");
+  const [fee, setFee] = useState((feePercent ?? (updatedAt ? "" : feeDefault)).toString());
+
+  const parsedAmount = parseFigure(amount, "amount");
+  const parsedFee = parseFigure(fee, "percent");
+  const amountBlocks = parsedAmount === undefined;
+  const feeBlocks = parsedFee === undefined;
+  const derivable = parsedAmount != null && parsedFee != null;
+  const showDerived = derivable || amountBlocks || feeBlocks;
+
+  return (
+    <>
+      <input type="hidden" name="updatedAt" value={updatedAt ?? ""} />
       <input type="hidden" name="claimId" value={claimId} />
 
       <div className="grid gap-4 sm:grid-cols-2">
@@ -146,10 +132,10 @@ export function FinancialsForm({
                explains. */
             <p className="mt-[7px] text-[12px] leading-[1.5] text-ink/60">
               {amountBlocks && feeBlocks
-                ? "The split appears once the amount is 0 or more and the fee is a percentage between 0 and 100."
+                ? "Enter an amount and a fee with up to two decimal places. Keep the fee between 0 and 100."
                 : amountBlocks
-                  ? "The split appears once the settlement amount is 0 or more."
-                  : "The split appears once the fee is a percentage between 0 and 100."}
+                  ? "Enter a settlement amount between $0 and $9,999,999,999.99 with up to two decimal places."
+                  : "Enter a fee between 0 and 100 with up to two decimal places."}
             </p>
           )}
         </div>
@@ -171,8 +157,6 @@ export function FinancialsForm({
       <div className="mt-[14px]">
         <SubmitButton pendingLabel="Saving…">Save figures</SubmitButton>
       </div>
-
-      <ActionFeedback state={state} />
-    </form>
+    </>
   );
 }

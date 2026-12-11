@@ -46,6 +46,7 @@ const stub = vi.hoisted(() => {
       carrier: "Citizens Property Insurance",
       partner_company_id: null as string | null,
     },
+    dispatch: vi.fn(async () => undefined),
     inviteIntakeClaimants: vi.fn(async () => ({
       issued: 2,
       queued: 2,
@@ -55,6 +56,7 @@ const stub = vi.hoisted(() => {
   };
 });
 
+vi.mock("@/lib/email/outbox", () => ({ dispatchOutbox: stub.dispatch }));
 vi.mock("server-only", () => ({}));
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 vi.mock("next/headers", () => ({ headers: vi.fn(async () => new Headers()) }));
@@ -70,7 +72,7 @@ vi.mock("@/lib/claims/record-transition", () => ({
 }));
 vi.mock("@/lib/supabase/server", () => ({
   createClient: vi.fn(async () => ({
-    rpc: async () => ({ error: null }),
+    rpc: async () => ({ error: null, data: { status_outbox_id: "mail-id" } }),
     from: () => ({
       select: () => ({
         eq: () => ({
@@ -131,6 +133,16 @@ afterEach(() => {
 describe("acceptIntake — platform mode", () => {
   beforeEach(() => vi.stubEnv("SITE_MODE", "platform"));
 
+  it("tries immediate delivery and reports post-commit interruptions without asking for a second acceptance", async () => {
+    stub.dispatch.mockRejectedValueOnce(new Error("unavailable"));
+    stub.inviteIntakeClaimants.mockRejectedValueOnce(new Error("read failed"));
+    const result = await acceptIntake(idleState, form());
+    expect(stub.dispatch).toHaveBeenCalledWith(expect.anything(), ["mail-id"]);
+    expect(result.status).toBe("success");
+    expect(result.message).toMatch(/status message is queued/);
+    expect(result.message).toMatch(/Check pending links/);
+  });
+
   it("issues invitations exactly as it always has", async () => {
     const state = await acceptIntake(idleState, form());
 
@@ -162,7 +174,7 @@ describe("acceptIntake — staff mode", () => {
     const state = await acceptIntake(idleState, form());
 
     expect(state.message).toBe(
-      "CMG-2026-0050 accepted and under review. Portal invitations will be sent when the customer portal opens.",
+      "CMG-2026-0050 accepted and under review. When the portal opens, send invitations from Claimants.",
     );
     expect(state.message).not.toMatch(/invitation.*issued/i);
   });

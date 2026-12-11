@@ -2,10 +2,10 @@ import "server-only";
 
 import {
   countOutboxHeld,
-  countOutboxOwed,
   resendApiKey,
   staffRecipientAllowed,
 } from "@/lib/email/outbox";
+import { outboxMaxAgeDays } from "@/lib/email/delivery";
 import { esignCapabilities } from "@/lib/esign";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { createClient } from "@/lib/supabase/server";
@@ -25,29 +25,58 @@ import {
  * process environment.
  */
 export async function loadIntegrations(): Promise<Integration[]> {
-  const [supabase, esign, outboxDue, outboxHeld, staffRecipientConfigured] = await Promise.all([
+  const [supabase, esign, mail] = await Promise.all([
     probeSupabase(),
     Promise.resolve(esignCapabilities()),
-    /* Through the service-role client, because `notifications_outbox` grants
-       nothing to `authenticated` — not even to the owner reading this page. The
-       count is a number, never a row, so no recipient address crosses into the
-       render. */
-    countOutboxOwed(createAdminClient()),
-    countOutboxHeld(createAdminClient()),
-    staffRecipientAllowed(createAdminClient()),
+    readMailQueue(),
   ]);
 
   return buildIntegrations({
     supabase,
     resendApiKey: resendApiKey(),
     emailFrom: nonEmpty(process.env.EMAIL_FROM),
-    outboxDue,
-    outboxHeld,
-    staffRecipientConfigured,
+    ...mail,
+    outboxCutoffDays: outboxMaxAgeDays(),
     turnstileSiteKey: nonEmpty(process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY),
     turnstileSecretKey: nonEmpty(process.env.TURNSTILE_SECRET_KEY),
     esign,
   });
+}
+
+/** Owner-only Settings. The outbox requires service access. Read only counts
+ * and the timestamp of the oldest outstanding message, never recipients or payloads. */
+async function readMailQueue() {
+  const admin = createAdminClient();
+  async function count(status: "failed" | "dead" | "sent") {
+    const { count, error } = await admin.from("notifications_outbox")
+      .select("id", { count: "exact", head: true }).eq("status", status);
+    return error ? null : count;
+  }
+  async function waiting() {
+    const { count, error, data } = await admin.from("notifications_outbox")
+      .select("created_at", { count: "exact" }).in("status", ["pending", "failed"])
+      .order("created_at", { ascending: true }).limit(1);
+    if (error || count === null) return null;
+    const oldest = Date.parse(data?.[0]?.created_at ?? "");
+    return {
+      count,
+      ageMs: Number.isFinite(oldest) ? Math.max(0, Date.now() - oldest) : null,
+    };
+  }
+  // Keep independent measurements if one read fails.
+  const [queue, outboxHeld, outboxFailed, outboxDead, outboxSent, staffRecipientConfigured] =
+    await Promise.all([
+      waiting().catch(() => null),
+      countOutboxHeld(admin).catch(() => null),
+      count("failed").catch(() => null),
+      count("dead").catch(() => null),
+      count("sent").catch(() => null),
+      staffRecipientAllowed(admin),
+    ]);
+  return {
+    outboxDue: queue?.count ?? null, outboxOldestMs: queue?.ageMs ?? null,
+    outboxHeld, outboxFailed, outboxDead, outboxSent, staffRecipientConfigured,
+  };
 }
 
 /**

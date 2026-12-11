@@ -3,6 +3,7 @@
 import { useActionState, useId, useState } from "react";
 import { acceptIntake, rejectIntake } from "@/lib/actions/intake-queue";
 import { idleState, resilient } from "@/lib/actions/types";
+import { feeSummary, SignerReview, type ReviewFacts } from "./intake-review";
 import { cx } from "@/lib/cx";
 import type { AdjusterOption, PartnerOption } from "@/lib/claims/queries";
 /* `intake-options`, not `@/lib/validators/intake` — that module builds the zod
@@ -43,6 +44,7 @@ export function IntakeActions({
   intakeReferralPartnerId,
   portalPartnerId,
   needsPolicyDetails,
+  review,
   canAccept,
   canLinkPartner,
 }: {
@@ -61,6 +63,7 @@ export function IntakeActions({
   /** A partner referral arrives with no carrier, policy number or tenure — §6
    *  has staff take them from the homeowner at this moment. */
   needsPolicyDetails: boolean;
+  review?: ReviewFacts;
   canAccept: boolean;
   canLinkPartner: boolean;
 }) {
@@ -116,6 +119,7 @@ export function IntakeActions({
           intakeReferralPartnerId={intakeReferralPartnerId}
           portalPartnerId={portalPartnerId}
           needsPolicyDetails={needsPolicyDetails}
+          review={review}
           canLinkPartner={canLinkPartner}
         />
       ) : null}
@@ -133,6 +137,7 @@ function AcceptForm({
   intakeReferralPartnerId,
   portalPartnerId,
   needsPolicyDetails,
+  review,
   canLinkPartner,
 }: {
   claimId: string;
@@ -142,6 +147,7 @@ function AcceptForm({
   intakeReferralPartnerId: string | null;
   portalPartnerId: string | null;
   needsPolicyDetails: boolean;
+  review?: ReviewFacts;
   canLinkPartner: boolean;
 }) {
   const [state, formAction] = useActionState(resilient(acceptIntake), idleState);
@@ -340,6 +346,12 @@ function AcceptForm({
           the accept action re-derives it from the row rather than trusting these
           fields to be present, because a form field is a thing a client can
           omit. */}
+      {review ? (
+        <p className="mt-4 text-sm" aria-live="polite">
+          {feeSummary(review, choice === "existing" ? partners.find(p => p.id === selectedCompany) : undefined, choice === "new")}
+        </p>
+      ) : null}
+      {portalPartnerId ? <SignerReview primary={review?.primary} state={state} /> : null}
       {needsPolicyDetails ? (
         <fieldset className="mt-4 min-w-0 border border-accent/28 bg-accent/5 p-[13px]">
           <legend className="px-[6px] text-[11px] uppercase leading-[1.4] tracking-[0.13em] text-accent">
@@ -360,7 +372,7 @@ function AcceptForm({
                 name="carrier"
                 required
                 maxLength={120}
-                defaultValue={state.values?.carrier ?? ""}
+                defaultValue={state.values?.carrier ?? review?.policy?.carrier ?? ""}
                 error={state.fieldErrors?.carrier}
                 placeholder="Insurance company"
               />
@@ -375,7 +387,7 @@ function AcceptForm({
                 name="policyNumber"
                 required
                 maxLength={80}
-                defaultValue={state.values?.policyNumber ?? ""}
+                defaultValue={state.values?.policyNumber ?? review?.policy?.policyNumber ?? ""}
                 error={state.fieldErrors?.policyNumber}
               />
             </AdminField>
@@ -388,7 +400,7 @@ function AcceptForm({
               <AdminSelect
                 name="carrierTenure"
                 required
-                defaultValue={state.values?.carrierTenure ?? ""}
+                defaultValue={state.values?.carrierTenure ?? review?.policy?.carrierTenure ?? ""}
                 error={state.fieldErrors?.carrierTenure}
               >
                 <option value="" disabled>
@@ -410,7 +422,7 @@ function AcceptForm({
               <AdminSelect
                 name="lorContractType"
                 required
-                defaultValue={state.values?.lorContractType ?? ""}
+                defaultValue={state.values?.lorContractType ?? review?.policy?.lorContractType ?? ""}
                 error={state.fieldErrors?.lorContractType}
               >
                 <option value="" disabled>
@@ -442,8 +454,10 @@ function AcceptForm({
       </AdminField>
 
       <p className="mt-[12px] text-[12px] leading-[1.6] text-ink/55">
-        Accepting assigns the adjuster, moves the claim to under review, and emails
-        a portal invitation to every claimant on the file.
+        Accepting assigns the adjuster and moves the claim to Under review.{" "}
+        {review?.invitesOpen === false
+          ? "When the portal opens, send invitations from Claimants."
+          : "CMG will queue a portal invitation for each homeowner without access."}
       </p>
 
       <div className="mt-[13px]">

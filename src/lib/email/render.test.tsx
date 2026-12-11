@@ -91,6 +91,22 @@ describe("renderNotification", () => {
     expect(text).toContain("Hi Dana");
     expect(text).not.toContain("Whitfield");
     expect(html).toContain("CMG-2026-0042");
+    expect(text).not.toContain("gets a copy");
+  });
+
+  it("identifies a partnership inquiry for both staff and the contractor", async () => {
+    const staff = await renderNotification({
+      template: "lead_staff_alert",
+      payload: { contractor: true, name: "Test Roofer", phone: "4075550100", submittedAt: "2026-08-09T14:02:00.000Z" },
+    });
+    const contractor = await renderNotification({
+      template: "lead_auto_reply",
+      payload: { contractor: true, firstName: "Test" },
+    });
+    expect(staff.subject).toContain("Contractor inquiry");
+    expect(staff.text).toContain("referral partnership");
+    expect(contractor.text).toContain("contractor inquiry");
+    expect(contractor.text).not.toContain("free claim review");
   });
 
   it("renders the staff lead alert", async () => {

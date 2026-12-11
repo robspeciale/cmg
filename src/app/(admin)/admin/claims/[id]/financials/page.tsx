@@ -69,13 +69,14 @@ export default async function FinancialsPage({
   if (!can.canSeeFinancials) notFound();
 
   const supabase = await createClient();
-  const { data: financials } = await supabase
+  const { data: financials, error } = await supabase
     .from("claim_financials")
     .select(
       "settlement_amount, fee_percent, notes, updated_at, updater:profiles!claim_financials_updated_by_fkey(first_name, last_name)",
     )
     .eq("claim_id", id)
     .maybeSingle();
+  if (error) throw new Error("Unable to load settlement figures.");
 
   const amount = financials?.settlement_amount ?? null;
   const fee = financials?.fee_percent ?? null;
@@ -96,6 +97,7 @@ export default async function FinancialsPage({
         <PanelBody>
           <FinancialsForm
             claimId={id}
+            updatedAt={financials?.updated_at ?? null}
             settlementAmount={numericAmount}
             feePercent={numericFee}
             feeDefault={FEE_PERCENT_DEFAULT}

@@ -239,6 +239,7 @@ export function RadioField({
               type="radio"
               name={name}
               value={option.value}
+              aria-describedby={describedBy(Boolean(error), Boolean(hint), ids)}
               checked={value === option.value}
               /* Carried by every radio in the group, which is how HTML marks a
                  radio *group* required — the legend's asterisk was the only

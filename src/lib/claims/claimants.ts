@@ -2,6 +2,7 @@ import "server-only";
 
 import { collectPostgrestPages } from "@/lib/supabase/collect-pages";
 import { createClient } from "@/lib/supabase/server";
+import { claimantContacts } from "./claimant-contacts";
 
 export type ClaimantSummary = {
   claim_id: string;
@@ -23,7 +24,7 @@ export async function loadClaimantSummaries(
   const rows = await collectPostgrestPages((from, to) =>
     supabase
       .from("claimants")
-      .select("claim_id, first_name, last_name, email, phone, is_primary")
+      .select("claim_id, first_name, last_name, email, phone, is_primary, user_id")
       .in("claim_id", ids)
       .order("claim_id", { ascending: true })
       .order("is_primary", { ascending: false })
@@ -33,7 +34,7 @@ export async function loadClaimantSummaries(
   );
 
   const grouped = new Map<string, ClaimantSummary[]>();
-  for (const row of rows) {
+  for (const row of await claimantContacts(supabase, rows)) {
     const group = grouped.get(row.claim_id) ?? [];
     group.push(row);
     grouped.set(row.claim_id, group);

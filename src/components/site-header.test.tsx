@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import { SiteHeader } from "./site-header";
+import { SiteFooter } from "./site-footer";
 
 vi.mock("next/navigation", () => ({
   usePathname: () => "/services",
@@ -47,6 +48,15 @@ function expectOpen() {
 }
 
 describe("SiteHeader", () => {
+  it("offers sign-in on both menus and the footer when enabled", () => {
+    const view = render(<><SiteHeader /><SiteFooter /></>);
+    expect(screen.queryAllByText("Sign in")).toHaveLength(0);
+    view.rerender(<><SiteHeader showSignIn /><SiteFooter showSignIn /></>);
+    const links = screen.getAllByText("Sign in");
+    expect(links).toHaveLength(3);
+    for (const link of links) expect(link.getAttribute("href")).toBe("/login");
+  });
+
   it("marks the current route from the pathname, not from props", () => {
     render(<SiteHeader />);
     /* Both navs are in the DOM at once now. In a browser exactly one is ever

@@ -42,7 +42,12 @@ const LEDE: Record<string, string> = {
   assistant: "Every claim in the business, read-only. Notes and documents are yours to add.",
 };
 
-export default async function AdminDashboard() {
+export default async function AdminDashboard({ searchParams }: {
+  searchParams: Promise<{ invitations?: string }>;
+}) {
+  const requested = Number((await searchParams).invitations);
+  const page = Number.isSafeInteger(requested) && requested > 0 && requested <= 100000 ? requested : 1;
+  const start = (page - 1) * INVITE_EXCERPT;
   const session = await requireStaff("/admin");
   const supabase = await createClient();
 
@@ -103,13 +108,14 @@ export default async function AdminDashboard() {
     supabase
       .from("claimants")
       .select(
-        "id, first_name, last_name, email, claims!inner(claim_ref, status, assigned_adjuster_id)",
+        "id, claim_id, first_name, last_name, email, claims!inner(claim_ref, status, assigned_adjuster_id)",
       )
       .is("user_id", null)
       .neq("claims.status", "new_intake")
       .neq("claims.status", "rejected")
       .order("created_at", { ascending: false })
-      .limit(INVITE_EXCERPT),
+      .order("id")
+      .range(start, start + INVITE_EXCERPT - 1),
     // The same predicate, counted rather than fetched. Without it the panel had
     // no way to know it was showing an excerpt, so it captioned six rows as the
     // whole repair list.
@@ -121,17 +127,22 @@ export default async function AdminDashboard() {
       .neq("claims.status", "rejected"),
   ]);
 
-  const claimantRows = await loadClaimantSummaries([
-    ...(intake.data ?? []).map((claim) => claim.id),
-    ...(recent.data ?? []).map((claim) => claim.id),
-  ]);
-
-  if (statuses.error) {
-    console.error("[dashboard] status tally failed", statuses.error.message);
+  if (
+    statuses.error || !statuses.data || intake.error || !intake.data ||
+    questions.error || !questions.data || questionCount.error || questionCount.count === null ||
+    recent.error || !recent.data || uninvited.error || !uninvited.data ||
+    uninvitedCount.error || uninvitedCount.count === null
+  ) {
+    throw new Error("Unable to load the dashboard.");
   }
 
+  const claimantRows = await loadClaimantSummaries([
+    ...(intake.data).map((claim) => claim.id),
+    ...(recent.data).map((claim) => claim.id),
+  ]);
+
   const counts: StatusCounts = {};
-  for (const row of statuses.data ?? []) {
+  for (const row of statuses.data) {
     if (isClaimStatus(row.status)) {
       counts[row.status] = (counts[row.status] ?? 0) + Number(row.claim_count);
     }
@@ -148,18 +159,24 @@ export default async function AdminDashboard() {
    * `claimants_select` admits an assistant to all of these rows, so without this
    * the panel offered them a button the server refuses every time.
    */
-  const invitable: InvitableClaimant[] = (uninvited.data ?? []).map((row) => ({
+  const pending = uninvited.data.length && session.role !== "assistant"
+    ? await supabase.rpc("pending_homeowner_invites", { p_claim_ids: uninvited.data.map(row => row.claim_id) })
+    : { data: [], error: null };
+  if (pending.error || !pending.data) throw new Error("Unable to check invitations.");
+  const invitable: InvitableClaimant[] = (uninvited.data).map((row) => ({
     id: row.id,
     name: `${row.first_name} ${row.last_name}`.trim(),
     email: row.email,
+    claimId: row.claim_id,
+    invitation: pending.data.find(i => i.claim_id === row.claim_id && i.email.toLowerCase() === row.email.toLowerCase()),
     claimRef: row.claims?.claim_ref ?? "—",
     canInvite:
       session.role === "owner" ||
       (session.role === "adjuster" &&
         row.claims?.assigned_adjuster_id === session.userId),
   }));
-  const invitableTotal = uninvitedCount.count ?? invitable.length;
-  const sendableTotal = invitable.filter((row) => row.canInvite).length;
+  const invitableTotal = uninvitedCount.count;
+
 
   /* `/invite` is closed in `staff` mode, so the panel that repairs a homeowner's
      missing portal access has nothing it can do — every button on it issues a
@@ -167,10 +184,10 @@ export default async function AdminDashboard() {
      rather than left to a refusal per row: see `issueClaimantInvite`. */
   const inviteOpen = isSurfaceOpen("/invite");
 
-  const questionsShown = (questions.data ?? []).length;
-  const questionsTotal = questionCount.count ?? questionsShown;
+  const questionsShown = (questions.data).length;
+  const questionsTotal = questionCount.count;
 
-  const triageShown = (intake.data ?? []).length;
+  const triageShown = (intake.data).length;
   // Read from the ladder's own tally rather than counted separately, so the
   // number in this caption and the number in the pipeline strip above it are
   // one number and cannot disagree on the same screen.
@@ -209,13 +226,13 @@ export default async function AdminDashboard() {
             ) : undefined
           }
         >
-          {(intake.data ?? []).length === 0 ? (
+          {(intake.data).length === 0 ? (
             <EmptyState headline="Nothing waiting.">
               New submissions from the public claim form land here for a decision.
             </EmptyState>
           ) : (
             <ul className="divide-y divide-ink/8">
-              {(intake.data ?? []).map((claim) => {
+              {(intake.data).map((claim) => {
                 const primary =
                   claimantRows.get(claim.id)?.find((person) => person.is_primary) ??
                   claimantRows.get(claim.id)?.[0];
@@ -275,17 +292,17 @@ export default async function AdminDashboard() {
             ) : undefined
           }
         >
-          {(questions.data ?? []).length === 0 ? (
+          {(questions.data).length === 0 ? (
             <EmptyState headline="No open questions.">
               Anything a homeowner asks from their portal arrives here and on the
               claim&rsquo;s activity tab.
             </EmptyState>
           ) : (
             <ul className="divide-y divide-ink/8">
-              {(questions.data ?? []).map((event) => (
+              {(questions.data).map((event) => (
                 <li key={event.id}>
                   <Link
-                    href={`/admin/claims/${event.claim_id}/activity`}
+                    href={`/admin/claims/${event.claim_id}/activity?question=${event.id}#answer`}
                     className="block px-[clamp(14px,1.6vw,20px)] py-[12px] no-underline transition-colors duration-150 hover:bg-ink/[0.045]"
                   >
                     <span className="line-clamp-2 block text-[13px] leading-[1.5] text-ink/82">
@@ -318,7 +335,7 @@ export default async function AdminDashboard() {
             </Link>
           }
         >
-          {(recent.data ?? []).length === 0 ? (
+          {(recent.data).length === 0 ? (
             <EmptyState headline="No claims yet.">
               Accepted intakes appear here as they move through the pipeline.
             </EmptyState>
@@ -345,7 +362,7 @@ export default async function AdminDashboard() {
                 </>
               }
             >
-              {(recent.data ?? []).map((claim) => {
+              {(recent.data).map((claim) => {
                 const primary =
                   claimantRows.get(claim.id)?.find((person) => person.is_primary) ??
                   claimantRows.get(claim.id)?.[0];
@@ -387,27 +404,12 @@ export default async function AdminDashboard() {
           )}
         </Panel>
 
-        {/* "to send" is a count of work this reader can do, so it counts the
-            rows they can act on. An assistant can act on none of them —
-            issuance is the owner's or the assigned adjuster's — and the caption
-            was saying "2 to send" over two rows that each read "No portal
-            access", contradicting every line beneath it. */}
-        <Panel
-          title="Awaiting portal access"
-          meta={
-            !inviteOpen
-              ? undefined
-              : invitableTotal === 0
-                ? undefined
-                : sendableTotal === 0
-                  ? `${invitableTotal} waiting on an owner or the assigned adjuster`
-                  : invitable.length < invitableTotal
-                    ? `${invitable.length} of ${invitableTotal} to send`
-                    : `${invitableTotal} to send`
-          }
-        >
-          <InvitePanel claimants={invitable} total={invitableTotal} inviteOpen={inviteOpen} />
-        </Panel>
+        <div id="invitations">
+          <Panel title="Awaiting portal access" meta={`${invitableTotal} without a linked account`}>
+            <InvitePanel claimants={invitable} total={invitableTotal} inviteOpen={inviteOpen}
+              page={page} pageSize={INVITE_EXCERPT} />
+          </Panel>
+        </div>
       </div>
     </>
   );

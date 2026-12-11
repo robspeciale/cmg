@@ -12,6 +12,7 @@ import {
   type SendMessage,
   type SettleInput,
 } from "./delivery";
+import { currentMessage } from "./current";
 import type { NotificationMessage } from "./render";
 import { deliverableTemplates } from "@/lib/site-mode";
 
@@ -82,6 +83,7 @@ export function resendApiKey(): string | null {
  */
 export function supabaseOutboxStore(admin: Admin): OutboxStore {
   return {
+    current: (row) => currentMessage(admin, row),
     async claim(limit, ids, templates) {
       const { data, error } = await admin.rpc("claim_outbox_batch_v2", {
         p_limit: limit,
@@ -271,5 +273,5 @@ export async function countOutboxOwed(
 export async function countOutboxHeld(admin: Admin): Promise<number | null> {
   const { data, error } = await admin.rpc("count_outbox_held");
   if (error) return null;
-  return data ?? 0;
+  return data ?? null;
 }

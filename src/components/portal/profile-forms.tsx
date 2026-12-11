@@ -1,10 +1,11 @@
 "use client";
 
-import { useActionState } from "react";
-import { TextField } from "@/components/forms/controls";
+import { useActionState, useState } from "react";
+import { SelectField, TextField } from "@/components/forms/controls";
 import { PasswordField } from "@/components/forms/password-field";
 import { changePassword, updateProfile } from "@/lib/actions/portal";
 import { idleState, resilient } from "@/lib/actions/types";
+import type { PortalProfile } from "@/lib/portal/queries";
 import { FormFeedback, SubmitButton } from "./form-controls";
 
 /**
@@ -24,10 +25,13 @@ export function ProfileForm({
   profile,
   email,
 }: {
-  profile: { first_name: string | null; last_name: string | null; phone: string | null };
+  profile: PortalProfile;
   email: string | null;
 }) {
   const [state, formAction] = useActionState(resilient(updateProfile), idleState);
+  const savedContact = profile.phone_preference_set ? (profile.phone ? "phone" : "email") : "keep";
+  const initialContact = state.values?.contact ?? savedContact;
+  const [contact, setContact] = useState(initialContact);
 
   return (
     <form action={formAction} noValidate>
@@ -50,17 +54,33 @@ export function ProfileForm({
           defaultValue={state.values?.lastName ?? profile.last_name ?? ""}
           error={state.fieldErrors?.lastName}
         />
-        <TextField
-          name="phone"
-          label="Phone"
-          type="tel"
-          autoComplete="tel"
-          maxLength={40}
-          defaultValue={state.values?.phone ?? profile.phone ?? ""}
-          error={state.fieldErrors?.phone}
-          hint="The number we call about this claim. Leave it empty to be reached by email only."
+        <SelectField
+          name="contact"
+          label="How CMG may contact you"
+          defaultValue={initialContact}
+          onChange={(event) => setContact(event.currentTarget.value)}
+          options={[
+            ...(!profile.phone_preference_set ? [{ value: "keep", label: "Keep each claim’s contact details" }] : []),
+            { value: "phone", label: "Phone and email" },
+            { value: "email", label: "Email only" },
+          ]}
+          error={state.fieldErrors?.contact}
+          hint="This choice applies to every claim linked to your account."
           className="sm:col-span-2"
         />
+        {contact === "phone" ? (
+          <TextField
+            name="phone"
+            label="Phone"
+            type="tel"
+            required
+            autoComplete="tel"
+            maxLength={40}
+            defaultValue={state.values?.phone ?? profile.phone ?? ""}
+            error={state.fieldErrors?.phone}
+            className="sm:col-span-2"
+          />
+        ) : null}
       </div>
 
       {/* Email is shown and not editable, and the sentence says why rather than

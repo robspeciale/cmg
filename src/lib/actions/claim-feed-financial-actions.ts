@@ -1,5 +1,8 @@
 "use server";
 
+import { z } from "zod";
+import { isUuid } from "@/lib/admin/paging";
+import { parseFigure } from "@/lib/claims/money-fields";
 import { revalidatePath } from "next/cache";
 import { requireStaff } from "@/lib/authz";
 import { claimCapabilities } from "@/lib/claims/capabilities";
@@ -67,7 +70,7 @@ export async function postClaimEvent(
   const claimId = String(formData.get("claimId") ?? "").trim();
   const body = String(formData.get("body") ?? "").trim();
   const visibility = String(formData.get("visibility") ?? "internal");
-  const isReply = String(formData.get("isReply") ?? "") === "true";
+  const replyToId = String(formData.get("replyToId") ?? "").trim();
   const typed = submittedValues(formData, ["body"]);
 
   const loaded = await loadClaimForWrite(claimId);
@@ -113,11 +116,32 @@ export async function postClaimEvent(
   }
 
   const supabase = await createClient();
+  let authorId: string | null | undefined;
+  if (replyToId) {
+    const unavailable = {
+      status: "error" as const,
+      message: "Open the homeowner’s question and try again.",
+      values: typed,
+    };
+    if (!isUuid(replyToId) || visibility !== "customer") return unavailable;
+    const question = await supabase
+      .from("claim_events")
+      .select("author_id")
+      .eq("id", replyToId)
+      .eq("claim_id", claimId)
+      .eq("type", "question")
+      .eq("visibility", "customer")
+      .maybeSingle();
+    if (question.error || !question.data) return unavailable;
+    authorId = question.data.author_id;
+  }
+
   const { data, error } = await supabase
     .from("claim_events")
     .insert({
       claim_id: claimId,
-      type: isReply ? "reply" : "note",
+      type: replyToId ? "reply" : "note",
+      reply_to_id: replyToId || null,
       body,
       author_id: session.userId,
       visibility,
@@ -135,10 +159,11 @@ export async function postClaimEvent(
 
   const notifyWarning =
     visibility === "customer" || visibility === "shared"
-      ? await notifyCustomerOfReply({ claimId, body })
+      ? await notifyCustomerOfReply({ claimId, body, authorId })
       : null;
 
   revalidateClaim(claimId);
+  if (replyToId) revalidatePath("/admin/questions");
   return {
     status: "success",
     message: notifyWarning ? `Posted. ${notifyWarning}` : "Posted.",
@@ -161,36 +186,39 @@ export async function saveClaimFinancials(
   if ("error" in loaded) return { ...loaded.error, values: typed };
   const { claim } = loaded;
 
+  const can = claimCapabilities(session, { assignedAdjusterId: claim.assigned_adjuster_id });
+  if (!can.canSeeFinancials) return { status: "error", message: NOT_YOURS, values: typed };
+
+  const version = String(formData.get("updatedAt") ?? "");
+  if (version && !z.iso.datetime({ offset: true }).safeParse(version).success) {
+    return { status: "error", message: "Reload the figures and try again.", values: typed };
+  }
   const parsed = parseMoneyFields(formData);
   if ("error" in parsed) return { ...parsed.error, values: typed };
 
   const supabase = await createClient();
-  const { data, error } = await supabase
-    .from("claim_financials")
-    .upsert(
-      {
-        claim_id: claimId,
-        settlement_amount: parsed.settlementAmount,
-        fee_percent: parsed.feePercent,
-        notes: parsed.notes,
-        updated_by: session.userId,
-      },
-      { onConflict: "claim_id" },
-    )
-    .select("claim_id");
+  const fields = {
+    settlement_amount: parsed.settlementAmount,
+    fee_percent: parsed.feePercent,
+    notes: parsed.notes,
+    updated_by: session.userId,
+  };
+  // A first save must never overwrite a row created since the page loaded.
+  const table = supabase.from("claim_financials");
+  const mutation = version
+    ? table.update(fields).eq("claim_id", claimId).eq("updated_at", version)
+    : table.insert({ claim_id: claimId, ...fields });
+  const { data, error } = await mutation.select("claim_id");
 
-  if (error) {
-    console.error("[claims] financials upsert failed", error.message);
-    return { status: "error", message: GENERIC_ERROR, values: typed };
-  }
-
-  if ((data?.length ?? 0) === 0) {
+  if (error?.code === "23505" || (!error && data?.length !== 1)) {
     return {
       status: "error",
-      message:
-        "Settlement figures are recorded by the owner and by the adjuster the claim is assigned to.",
+      message: "The figures changed or are no longer available. Copy your edits and reload before saving.",
       values: typed,
     };
+  }
+  if (error) {
+    return { status: "error", message: GENERIC_ERROR, values: typed };
   }
 
   revalidateClaim(claimId);
@@ -203,8 +231,6 @@ type MoneyFields = {
   notes: string | null;
 };
 
-const MAX_SETTLEMENT_AMOUNT = 9_999_999_999.99;
-
 function parseMoneyFields(formData: FormData): MoneyFields | { error: FormState } {
   const rawAmount = String(formData.get("settlementAmount") ?? "").trim();
   const rawFee = String(formData.get("feePercent") ?? "").trim();
@@ -212,29 +238,17 @@ function parseMoneyFields(formData: FormData): MoneyFields | { error: FormState 
 
   const fieldErrors: Record<string, string> = {};
 
-  let settlementAmount: number | null = null;
-  if (rawAmount.length > 0) {
-    const value = Number(rawAmount.replace(/[$,\s]/g, ""));
-    if (!Number.isFinite(value) || value < 0 || value > MAX_SETTLEMENT_AMOUNT) {
+  const settlementAmount = parseFigure(rawAmount, "amount");
+  const feePercent = parseFigure(rawFee, "percent");
+  if (settlementAmount === undefined || feePercent === undefined) {
+    if (settlementAmount === undefined) {
       fieldErrors.settlementAmount =
-        "Enter an amount between $0 and $9,999,999,999.99.";
-    } else {
-      settlementAmount = Math.round(value * 100) / 100;
+        "Enter an amount between $0 and $9,999,999,999.99 with up to two decimal places.";
     }
-  }
-
-  let feePercent: number | null = null;
-  if (rawFee.length > 0) {
-    const value = Number(rawFee.replace(/[%\s]/g, ""));
-    if (!Number.isFinite(value) || value < 0 || value > 100) {
+    if (feePercent === undefined) {
       fieldErrors.feePercent = "Enter a percentage between 0 and 100.";
-    } else {
-      feePercent = Math.round(value * 100) / 100;
     }
-  }
-
-  const flagged = Object.keys(fieldErrors).length;
-  if (flagged > 0) {
+    const flagged = Object.keys(fieldErrors).length;
     return {
       error: {
         status: "error",

@@ -74,7 +74,7 @@ export function safeOriginalName(name: string): string {
 export function validateUploads(entries: unknown[]): FileValidationResult {
   const files = entries.filter(
     (entry): entry is File =>
-      typeof File !== "undefined" && entry instanceof File && entry.size > 0,
+      typeof File !== "undefined" && entry instanceof File && (entry.size > 0 || entry.name !== ""),
   );
 
   if (files.length === 0) {
@@ -102,9 +102,13 @@ export function validateUploads(entries: unknown[]): FileValidationResult {
    * round trips and taught them the summary could not be trusted to be
    * complete." The upload path is the more expensive of the two.
    */
-  const rejected: { why: "type" | "size"; name: string }[] = [];
+  const rejected: { why: "empty" | "type" | "size"; name: string }[] = [];
 
   for (const file of files) {
+    if (file.size === 0) {
+      rejected.push({ why: "empty", name: safeOriginalName(file.name) });
+      continue;
+    }
     const mime = (file.type || "").toLowerCase().split(";")[0].trim();
     /* `Object.hasOwn` before the index, because `mime` is the per-part
        Content-Type of a multipart upload and therefore attacker text on a public
@@ -157,7 +161,7 @@ export function validateUploads(entries: unknown[]): FileValidationResult {
        carrying the format list, the file-count cap and the size cap — so a
        reader whose only problem was a format had the size limit read back to
        them in something that is not a sentence. */
-    const clauses = (["type", "size"] as const)
+    const clauses = (["empty", "type", "size"] as const)
       .map((why) => {
         const names = rejected.filter((entry) => entry.why === why).map((entry) => `"${entry.name}"`);
         if (names.length === 0) return null;
@@ -166,6 +170,7 @@ export function validateUploads(entries: unknown[]): FileValidationResult {
             ? names[0]
             : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
         const verb = names.length === 1 ? "is" : "are";
+        if (why === "empty") return `${list} ${verb} empty`;
         return why === "type"
           ? `${list} ${verb} not a file type we accept`
           : `${list} ${verb} larger than 25 MB`;
@@ -173,6 +178,8 @@ export function validateUploads(entries: unknown[]): FileValidationResult {
       .filter((clause): clause is string => clause !== null);
 
     const advice = [
+      rejected.some((entry) => entry.why === "empty") &&
+        "Remove empty files or replace them with copies that contain data.",
       rejected.some((entry) => entry.why === "type") && `Use ${ACCEPTED_FORMATS}.`,
       rejected.some((entry) => entry.why === "size") &&
         "Send anything larger by email instead.",

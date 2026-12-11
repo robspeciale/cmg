@@ -12,13 +12,12 @@ import {
 import { createAdminClient } from "@/lib/supabase/admin";
 import { submitContactUnit } from "./submission-transactions";
 import { verifyTurnstile } from "@/lib/turnstile";
-import { CONTACT_CONSENT_TEXT, contactSchema } from "@/lib/validators/contact";
+import { CONTACT_CONSENT_TEXT, CONTRACTOR_CONSENT_TEXT, parseContactInput } from "@/lib/validators/contact";
+import { PUBLIC_VERIFICATION_ERROR, submissionRefused } from "./public-form-errors";
 import {
   fieldErrorsFrom,
   GENERIC_ERROR,
   invalid,
-  RATE_LIMIT_ERROR,
-  VERIFICATION_ERROR,
   type FormState,
 } from "./types";
 
@@ -38,10 +37,7 @@ export async function submitContact(
     ip,
     email: rawEmail.length > 0 ? rawEmail : null,
   });
-  if (!withinLimits) {
-    console.warn("[contact] rate limited");
-    return { status: "error", message: RATE_LIMIT_ERROR };
-  }
+  if (!withinLimits) return submissionRefused(withinLimits);
 
   const turnstile = await verifyTurnstile(
     formData.get("cf-turnstile-response"),
@@ -49,22 +45,21 @@ export async function submitContact(
   );
   if (!turnstile.ok) {
     console.warn("[contact] turnstile rejected", { reason: turnstile.reason });
-    return { status: "error", message: VERIFICATION_ERROR };
+    return { status: "error", message: PUBLIC_VERIFICATION_ERROR };
   }
 
-  const parsed = contactSchema.safeParse({
-    name: formData.get("name") ?? "",
-    phone: formData.get("phone") ?? "",
-    email: formData.get("email") ?? "",
-    message: formData.get("message") ?? "",
-    turnstileToken: formData.get("cf-turnstile-response") ?? "",
-  });
+  const parsed = parseContactInput(formData);
 
   if (!parsed.success) {
     return invalid(fieldErrorsFrom(parsed.error));
   }
 
   const input = parsed.data;
+  const { contractor } = input;
+  const message = contractor
+    ? ["Contractor inquiry", `Company: ${input.company}`, `Service area: ${input.territory}`, input.message]
+        .filter(Boolean).join("\n")
+    : input.message;
   const admin = createAdminClient();
 
   /* `consents.email` is NOT NULL and this form collects no SMS consent, so a
@@ -81,7 +76,8 @@ export async function submitContact(
           name: input.name,
           phone: input.phone,
           email: input.email,
-          message: input.message,
+          contractor,
+          message,
           submittedAt: new Date().toISOString(),
         },
       },
@@ -91,7 +87,7 @@ export async function submitContact(
   if (input.email) {
     entries.push({
       recipientEmail: input.email,
-      message: { template: "lead_auto_reply", payload: { firstName } },
+      message: { template: "lead_auto_reply", payload: { firstName, contractor } },
     });
   }
 
@@ -100,7 +96,7 @@ export async function submitContact(
       name: input.name,
       phone: input.phone,
       email: input.email ?? null,
-      message: input.message ?? null,
+      message: message ?? null,
       ip: inetOrNull(ip),
       user_agent: requestHeaders.get("user-agent")?.slice(0, 500) ?? null,
     },
@@ -109,7 +105,7 @@ export async function submitContact(
           email: input.email,
           phone: input.phone,
           kind: "email",
-          consent_text: CONTACT_CONSENT_TEXT,
+          consent_text: contractor ? CONTRACTOR_CONSENT_TEXT : CONTACT_CONSENT_TEXT,
           ip: inetOrNull(ip),
         }
       : null,

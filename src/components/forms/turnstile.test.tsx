@@ -1,4 +1,4 @@
-import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { TurnstileWidget } from "./turnstile";
 
@@ -43,12 +43,22 @@ describe("TurnstileWidget", () => {
     const [container, options] = renderWidget.mock.calls.at(-1)!;
 
     act(() => { options["error-callback"]?.("110200"); });
-    expect(screen.getByRole("alert").textContent).toContain("Please reload the page");
+    expect(screen.getByRole("alert").textContent).toContain("Retry verification");
     expect(container.isConnected).toBe(true);
 
     act(() => { options.callback?.("recovered-token"); });
     expect(screen.queryByRole("alert")).toBeNull();
     expect(container.isConnected).toBe(true);
+  });
+
+  it("retries verification in place", async () => {
+    render(<TurnstileWidget />);
+    await waitFor(() => expect(renderWidget).toHaveBeenCalled());
+    const initialCalls = renderWidget.mock.calls.length;
+    act(() => { renderWidget.mock.calls.at(-1)![1]["error-callback"]?.("110200"); });
+    fireEvent.click(screen.getByRole("button", { name: "Retry verification" }));
+    await waitFor(() => expect(renderWidget).toHaveBeenCalledTimes(initialCalls + 1));
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 
   it("ignores callbacks from a removed widget", async () => {

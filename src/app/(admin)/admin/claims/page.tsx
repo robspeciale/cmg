@@ -7,6 +7,7 @@ import { CellMeta, DataTable, Td, Th, Tr } from "@/components/admin/data-table";
 import { ListPager } from "@/components/admin/list-pager";
 import { ClaimRef, StatusPill } from "@/components/admin/status-pill";
 import { pageCursors } from "@/lib/admin/audit-range";
+import { readClaimSearch } from "@/lib/claims/private-search";
 import { loadAdjusters, loadPartnerCompanies } from "@/lib/claims/queries";
 import {
   CLAIM_SORT_COLUMN,
@@ -59,20 +60,23 @@ export default async function ClaimsPage({
     return Array.isArray(value) ? value[0] : value;
   };
 
+  const marker = first("search");
+  const search = await readClaimSearch(session.userId, marker);
+  const expired = Boolean((marker && !search) || first("q"));
   const filters = parseClaimFilters({
     status: first("status"),
     adjuster: first("adjuster"),
     partner: first("partner"),
     vendor: first("vendor"),
-    q: first("q"),
+    q: search ?? undefined,
   });
 
   const sort = parseClaimSort(first("sort"), first("dir"));
 
   // Forward wins if both are present: a URL carrying two cursors is hand-made,
   // and honouring the one that means "onwards" is the harmless reading.
-  const forward = parseClaimCursor(sort.key, first("next"));
-  const backward = forward ? null : parseClaimCursor(sort.key, first("prev"));
+  const forward = expired ? null : parseClaimCursor(sort.key, first("next"));
+  const backward = expired || forward ? null : parseClaimCursor(sort.key, first("prev"));
   const cursor = forward ?? backward;
 
   // Paging backwards means walking the opposite way from the cursor and
@@ -83,7 +87,12 @@ export default async function ClaimsPage({
 
   const supabase = await createClient();
 
-  let query = applyClaimFilters(supabase.rpc("staff_claims_projection"), filters)
+  // Keep both calls as POSTs. HEAD moves the search text into the request URL.
+  const args = {
+    p_query: filters.search,
+    p_needs_reassignment: filters.adjusterId === "needs-reassignment",
+  };
+  let query = applyClaimFilters(supabase.rpc("staff_claims_search", args), filters)
     .order(CLAIM_SORT_COLUMN[sort.key], { ascending })
     .limit(CLAIMS_PAGE_SIZE + 1);
 
@@ -104,23 +113,20 @@ export default async function ClaimsPage({
   const [{ data: claims, error }, { count, error: countError }] = await Promise.all([
     query,
     applyClaimFilters(
-      supabase.rpc("staff_claims_projection", undefined, {
-        count: "exact",
-        head: true,
-      }),
+      supabase.rpc("staff_claims_search", args, { count: "exact" }).limit(1),
       filters,
     ),
   ]);
 
-  if (error) console.error("[claims] list query failed", error.message);
-  if (countError) console.error("[claims] count query failed", countError.message);
-
-  const fetched = claims ?? [];
+  if (error || !claims || countError || count === null) {
+    throw new Error("Unable to load claims.");
+  }
+  const fetched = claims;
   const hasMore = fetched.length > CLAIMS_PAGE_SIZE;
   const window = fetched.slice(0, CLAIMS_PAGE_SIZE);
   const rows = reversed ? [...window].reverse() : window;
   const claimantRows = await loadClaimantSummaries(rows.map((claim) => claim.id));
-  const total = count ?? rows.length;
+  const total = count;
 
   const { olderThan: nextCursor, newerThan: prevCursor } = pageCursors({
     ids: rows.map((claim) => formatClaimCursor(cursorFrom(sort.key, claim))),
@@ -141,7 +147,7 @@ export default async function ClaimsPage({
     if (filters.adjusterId) params.set("adjuster", filters.adjusterId);
     if (filters.partnerId) params.set("partner", filters.partnerId);
     if (filters.vendorId) params.set("vendor", filters.vendorId);
-    if (filters.search) params.set("q", filters.search);
+    if (filters.search && marker) params.set("search", marker);
     for (const [key, value] of Object.entries(extra ?? {})) params.set(key, value);
     const query = params.toString();
     return query ? `/admin/claims?${query}` : "/admin/claims";
@@ -222,7 +228,14 @@ export default async function ClaimsPage({
         </p>
       ) : null}
 
+      {expired ? (
+        <p role="status" className="mb-4 text-sm">
+          Your private search expired or changed. Enter it again. Other filters still apply.
+        </p>
+      ) : null}
       <ClaimFilters
+        key={search ? marker : "none"}
+        initialSearch={filters.search}
         adjusters={adjusters}
         partners={partners}
         resultCount={total}

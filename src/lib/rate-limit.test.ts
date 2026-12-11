@@ -218,6 +218,21 @@ describe("checkFormRateLimits", () => {
     emailRule: RATE_LIMITS.intakeEmail,
   };
 
+  it("distinguishes an unavailable check from a spent budget and stops at the IP", async () => {
+    rpc.mockResolvedValueOnce({ data: null, error: { message: "offline" } });
+    await expect(
+      checkFormRateLimits({ ...rules, ip: "203.0.113.9", email: "dana@example.com" }),
+    ).resolves.toBeNull();
+    expect(rpc).toHaveBeenCalledOnce();
+  });
+
+  it("refuses an unavailable email check after an allowed IP", async () => {
+    rpc.mockResolvedValueOnce({ data: true, error: null }).mockRejectedValueOnce(new Error("offline"));
+    await expect(
+      checkFormRateLimits({ ...rules, ip: "203.0.113.9", email: "dana@example.com" }),
+    ).resolves.toBeNull();
+  });
+
   it("checks the IP and then the email", async () => {
     rpc.mockResolvedValue({ data: true, error: null });
 

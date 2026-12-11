@@ -3,6 +3,7 @@
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { writeAudit } from "@/lib/audit";
+import { endSession } from "@/lib/auth/end-session";
 import { isAppRole, landingPathFor, safeNextPath } from "@/lib/auth/roles";
 import { requireOpenPath } from "@/lib/authz";
 import {
@@ -76,7 +77,7 @@ export async function signIn(
   // The credentials were correct, so the session now exists — it is signed out
   // again here rather than left standing behind a generic error message.
   if (!profile || !isAppRole(profile.role)) {
-    await supabase.auth.signOut();
+    const ended = await endSession(supabase);
     const admin = createAdminClient();
     await writeAudit(admin, {
       actorId: data.user.id,
@@ -85,6 +86,7 @@ export async function signIn(
       meta: { email, reason: "no_active_profile" },
       ip: inetOrNull(ip),
     });
+    if (!ended) redirect("/login?notice=sign-out-failed");
     return { status: "error", message: SIGN_IN_ERROR };
   }
 
@@ -106,22 +108,29 @@ export async function signIn(
 export async function signOut(): Promise<void> {
   requireOpenPath("/login");
   const supabase = await createClient();
-  const { data } = await supabase.auth.getClaims();
-  const userId = data?.claims?.sub ?? null;
-
-  // `scope: 'local'` would clear this browser's cookies and leave the refresh
-  // token valid everywhere else. Signing out globally is what a user pressing
-  // "Sign out" on a shared machine means by it.
-  await supabase.auth.signOut({ scope: "global" });
-
-  if (userId) {
-    await writeAudit(createAdminClient(), {
-      actorId: userId,
-      action: "auth.sign_out",
-      entity: "auth",
-      entityId: userId,
-    });
+  // Missing audit context must not prevent the actual sign-out.
+  let userId: string | null = null;
+  try {
+    const { data } = await supabase.auth.getClaims();
+    userId = data?.claims?.sub ?? null;
+  } catch {
+    console.error("[auth] could not identify the sign-out session");
   }
 
-  redirect("/login");
+  const ended = await endSession(supabase);
+
+  if (userId) {
+    try {
+      await writeAudit(createAdminClient(), {
+        actorId: userId,
+        action: ended ? "auth.sign_out" : "auth.sign_out_failed",
+        entity: "auth",
+        entityId: userId,
+      });
+    } catch {
+      console.error("[auth] sign-out audit failed");
+    }
+  }
+
+  redirect(ended ? "/login" : "/login?notice=sign-out-failed");
 }

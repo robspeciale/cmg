@@ -15,6 +15,7 @@ describe("ConsentRecord", () => {
   it("starts compact while retaining the exact consent and withdrawal action", () => {
     const { container } = render(
       <ConsentRecord
+        claimRef="TEST-1"
         consent={{
           id: "consent-1",
           kind: "sms",
@@ -39,6 +40,7 @@ describe("ConsentRecord", () => {
   it("keeps the withdrawal date and email delivery meaning in the record", () => {
     render(
       <ConsentRecord
+        claimRef="TEST-2"
         consent={{
           id: "consent-2",
           kind: "email",

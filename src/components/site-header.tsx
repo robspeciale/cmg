@@ -6,14 +6,15 @@ import { usePathname } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { cx } from "@/lib/cx";
-import { claimHref, isActiveRoute, primaryNav } from "@/lib/nav";
+import { claimHref, isActiveRoute, primaryNav, signInLink } from "@/lib/nav";
 import { site, telHref } from "@/lib/site";
 
 const PANEL_ID = "site-mobile-menu";
 const FOCUSABLE = "a[href], button:not([disabled])";
 const DESKTOP_QUERY = "(min-width: 1025px)";
 
-export function SiteHeader() {
+export function SiteHeader({ showSignIn = false }: { showSignIn?: boolean }) {
+  const links = showSignIn ? [...primaryNav, signInLink] : primaryNav;
   const pathname = usePathname();
   const [open, setOpen] = useState(false);
   const [renderedPath, setRenderedPath] = useState(pathname);
@@ -197,9 +198,9 @@ export function SiteHeader() {
           <nav
             aria-label="Primary"
             data-testid="desktop-nav"
-            className="col-start-2 hidden items-center gap-[30px] justify-self-center min-[1025px]:flex"
+            className="col-start-2 hidden items-center gap-5 justify-self-center min-[1025px]:flex min-[1160px]:gap-[30px]"
           >
-            {primaryNav.map((item) => {
+            {links.map((item) => {
               const active = isActiveRoute(pathname, item.href);
               return (
                 <Link
@@ -306,7 +307,7 @@ export function SiteHeader() {
           <div className="min-h-0">
             <div className="border-t border-ink/16 px-[clamp(20px,4vw,56px)] pb-6 pt-2">
               <nav aria-label="Primary" className="flex flex-col gap-[2px]">
-                {primaryNav.map((item) => {
+                {links.map((item) => {
                   const active = isActiveRoute(pathname, item.href);
                   return (
                     <Link

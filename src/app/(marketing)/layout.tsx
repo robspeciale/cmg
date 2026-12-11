@@ -1,10 +1,12 @@
 import type { ReactNode } from "react";
+import { siteMode } from "@/lib/site-mode";
 import { SiteFooter } from "@/components/site-footer";
 import { SiteHeader } from "@/components/site-header";
 
 export default function MarketingLayout({
   children,
 }: Readonly<{ children: ReactNode }>) {
+  const showSignIn = siteMode() === "platform";
   return (
     <>
       <a
@@ -13,11 +15,11 @@ export default function MarketingLayout({
       >
         Skip to content
       </a>
-      <SiteHeader />
+      <SiteHeader showSignIn={showSignIn} />
       <main id="main" tabIndex={-1}>
         {children}
       </main>
-      <SiteFooter />
+      <SiteFooter showSignIn={showSignIn} />
     </>
   );
 }

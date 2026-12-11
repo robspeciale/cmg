@@ -75,6 +75,7 @@ export type Database = {
           created_at: string
           external_event_key: string | null
           id: string
+          reply_to_id: string | null
           type: Database["public"]["Enums"]["claim_event_type"]
           visibility: Database["public"]["Enums"]["claim_event_visibility"]
         }
@@ -85,6 +86,7 @@ export type Database = {
           created_at?: string
           external_event_key?: string | null
           id?: string
+          reply_to_id?: string | null
           type: Database["public"]["Enums"]["claim_event_type"]
           visibility?: Database["public"]["Enums"]["claim_event_visibility"]
         }
@@ -95,6 +97,7 @@ export type Database = {
           created_at?: string
           external_event_key?: string | null
           id?: string
+          reply_to_id?: string | null
           type?: Database["public"]["Enums"]["claim_event_type"]
           visibility?: Database["public"]["Enums"]["claim_event_visibility"]
         }
@@ -111,6 +114,13 @@ export type Database = {
             columns: ["claim_id"]
             isOneToOne: false
             referencedRelation: "claims"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "claim_events_reply_to_id_fkey"
+            columns: ["reply_to_id"]
+            isOneToOne: false
+            referencedRelation: "claim_events"
             referencedColumns: ["id"]
           },
         ]
@@ -1124,6 +1134,7 @@ export type Database = {
           last_name: string | null
           partner_company_id: string | null
           phone: string | null
+          phone_preference_set: boolean
           role: Database["public"]["Enums"]["app_role"]
           updated_at: string
         }
@@ -1135,6 +1146,7 @@ export type Database = {
           last_name?: string | null
           partner_company_id?: string | null
           phone?: string | null
+          phone_preference_set?: boolean
           role?: Database["public"]["Enums"]["app_role"]
           updated_at?: string
         }
@@ -1146,6 +1158,7 @@ export type Database = {
           last_name?: string | null
           partner_company_id?: string | null
           phone?: string | null
+          phone_preference_set?: boolean
           role?: Database["public"]["Enums"]["app_role"]
           updated_at?: string
         }
@@ -1249,6 +1262,25 @@ export type Database = {
         }
         Returns: Json
       }
+      accept_reviewed_intake: {
+        Args: {
+          p_adjuster_id: string
+          p_carrier: string
+          p_carrier_tenure: Database["public"]["Enums"]["carrier_tenure"]
+          p_claim_id: string
+          p_default_fee_percent: number
+          p_ip: unknown
+          p_lor_contract_type: Database["public"]["Enums"]["lor_contract_type"]
+          p_new_partner_name: string
+          p_note: string
+          p_partner_choice: string
+          p_partner_company_id: string
+          p_policy_number: string
+          p_portal_url: string
+          p_signers: Json
+        }
+        Returns: Json
+      }
       admin_user_directory: {
         Args: never
         Returns: {
@@ -1321,6 +1353,7 @@ export type Database = {
           last_name: string | null
           partner_company_id: string | null
           phone: string | null
+          phone_preference_set: boolean
           role: Database["public"]["Enums"]["app_role"]
           updated_at: string
         }
@@ -1418,6 +1451,10 @@ export type Database = {
           p_payload_summary: Json
         }
         Returns: boolean
+      }
+      correct_unlinked_email: {
+        Args: { p_claimant_id: string; p_email: string; p_previous: string }
+        Returns: undefined
       }
       count_outbox_held: { Args: never; Returns: number }
       email_recipient_allowed: {
@@ -1519,6 +1556,15 @@ export type Database = {
           name: string
         }[]
       }
+      pending_homeowner_invites: {
+        Args: { p_claim_ids: string[] }
+        Returns: {
+          acceptance_in_progress: boolean
+          claim_id: string
+          email: string
+          expires_at: string
+        }[]
+      }
       portal_claim_contact: {
         Args: { p_claim_id: string }
         Returns: {
@@ -1585,6 +1631,27 @@ export type Database = {
       }
       staff_claims_projection: {
         Args: never
+        Returns: {
+          adjuster_name: string
+          assigned_adjuster_id: string
+          claim_ref: string
+          id: string
+          intake_referral_partner_id: string
+          intake_referral_partner_name: string
+          loss_date: string
+          partner_company_id: string
+          partner_name: string
+          property_city: string
+          property_state: string
+          property_street: string
+          property_zip: string
+          search_text: string
+          status: Database["public"]["Enums"]["claim_status"]
+          updated_at: string
+        }[]
+      }
+      staff_claims_search: {
+        Args: { p_needs_reassignment: boolean; p_query: string }
         Returns: {
           adjuster_name: string
           assigned_adjuster_id: string

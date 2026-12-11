@@ -8,11 +8,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
  * Both halves are load-bearing and neither is enough alone. Phase 6 made
  * `carrier` and `policy_number` nullable so a referring contractor could send
  * CMG a homeowner and a loss without inventing a policy, and closed the gap at
- * accept. Accept is not the only door out of `new_intake`: the status picker
- * moves a claim to `under_review` without the accept form opening at all, and
- * from there `lor_sent` is one legal move — so a Letter of Representation, which
- * is a legal instrument addressed to an insurance carrier, could be drafted with
- * `Claim.Carrier` blank.
+ * accept. Older claims may still be missing the carrier. Policy edits also
+ * remain available both before and after a claim is accepted.
  *
  * `advanceClaimStatus` is the gate and the disabled pill in `StatusAdvance` is
  * the courtesy, which is why the refusals below are asserted on the action
@@ -47,6 +44,7 @@ const stub = vi.hoisted(() => {
     },
     allowed: ["lor_sent", "rejected"] as string[],
     updated: vi.fn(),
+    updateFilter: vi.fn(),
     audited: vi.fn(),
   };
 });
@@ -81,11 +79,14 @@ vi.mock("@/lib/supabase/server", () => ({
       }),
       update: (patch: unknown) => {
         stub.updated(table, patch);
-        return {
-          eq: () => ({
-            select: async () => ({ data: [{ id: stub.CLAIM_ID }], error: null }),
-          }),
+        const mutation = {
+          eq: (column: string, value: string) => {
+            stub.updateFilter(column, value);
+            return mutation;
+          },
+          select: async () => ({ data: [{ id: stub.CLAIM_ID }], error: null }),
         };
+        return mutation;
       },
     }),
   })),
@@ -177,6 +178,22 @@ describe("advanceClaimStatus — the move that sends the letter", () => {
 
     expect(state.status).toBe("success");
     expect(claimUpdate()).toEqual({ status: "lor_sent" });
+    expect(stub.updateFilter.mock.calls).toEqual([
+      ["id", stub.CLAIM_ID], ["status", "under_review"],
+    ]);
+  });
+
+  it("allows ordinary progress after intake and verifies the stored stage", async () => {
+    stub.claim.status = "filed";
+    stub.allowed = ["negotiating"];
+    const state = await advanceClaimStatus(
+      idleState, form({ claimId: stub.CLAIM_ID, to: "negotiating", note: "" }),
+    );
+    expect(state.status).toBe("success");
+    expect(claimUpdate()).toEqual({ status: "negotiating" });
+    expect(stub.updateFilter.mock.calls).toEqual([
+      ["id", stub.CLAIM_ID], ["status", "filed"],
+    ]);
   });
 
   it("does not gate the moves that are not the letter", async () => {

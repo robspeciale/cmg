@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import Link from "next/link";
 import { PortalPager } from "@/components/portal/pager";
 import { QuestionComposer } from "@/components/portal/question-composer";
 import { EmptyState, Panel, PanelBody } from "@/components/portal/surfaces";
@@ -46,7 +47,7 @@ const TYPE_LABEL: Record<string, string> = {
   status: "Update",
   system: "Update",
   note: "From CMG",
-  question: "You asked",
+  question: "Another homeowner asked",
   reply: "CMG replied",
   document: "Document",
 };
@@ -59,7 +60,7 @@ export default async function PortalActivityPage({
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
   const { id } = await params;
-  await requirePortalClaim(id);
+  const { session } = await requirePortalClaim(id);
 
   const raw = await searchParams;
   const supabase = await createClient();
@@ -77,7 +78,7 @@ export default async function PortalActivityPage({
      real one, and the copy is what a future edit would break. */
   let query = supabase
     .from("claim_events")
-    .select("id, type, body, created_at")
+    .select("id, type, body, created_at, author_id")
     .eq("claim_id", id)
     .order("created_at", { ascending: reversed })
     .order("id", { ascending: reversed })
@@ -93,9 +94,12 @@ export default async function PortalActivityPage({
       .eq("claim_id", id),
   ]);
 
-  const page = pageSlice(events.data ?? [], PAGE_SIZE, reversed);
+  if (events.error || count.error || !events.data || count.count === null) {
+    throw new Error("Claim activity could not be loaded.");
+  }
+  const page = pageSlice(events.data, PAGE_SIZE, reversed);
   const rows = page.rows;
-  const total = count.count ?? rows.length;
+  const total = count.count;
 
   const { olderThan: nextCursor, newerThan: prevCursor } = pageCursors({
     ids: rows.map((event) => formatTimeCursor(timeCursorFrom(event))),
@@ -109,7 +113,11 @@ export default async function PortalActivityPage({
   return (
     <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_340px] lg:items-start">
       <Panel title="Everything on your claim">
-        {rows.length === 0 ? (
+        {rows.length === 0 && total > 0 ? (
+          <EmptyState headline="This page has no updates.">
+            <Link href={base} className="text-accent underline">See the latest activity</Link>
+          </EmptyState>
+        ) : rows.length === 0 ? (
           <EmptyState headline="Nothing has happened on the claim yet.">
             Every update, every answer from your adjuster and every question you
             ask lands here, newest first.
@@ -118,7 +126,7 @@ export default async function PortalActivityPage({
           <>
             <ol className="divide-y divide-ink/8">
               {rows.map((event) => {
-                const mine = event.type === "question";
+                const mine = event.type === "question" && event.author_id === session.userId;
 
                 return (
                   <li
@@ -135,7 +143,7 @@ export default async function PortalActivityPage({
                           mine ? "text-accent" : "text-ink/58",
                         )}
                       >
-                        {TYPE_LABEL[event.type] ?? "Update"}
+                        {mine ? "You asked" : TYPE_LABEL[event.type] ?? "Update"}
                       </p>
                       <time
                         dateTime={event.created_at}

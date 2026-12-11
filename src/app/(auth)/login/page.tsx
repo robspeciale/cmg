@@ -1,6 +1,8 @@
 import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 import { AuthShell } from "@/components/auth/auth-shell";
+import { Button } from "@/components/ui/button";
+import { signOut } from "@/lib/actions/auth";
 import { landingPathFor, safeNextPath } from "@/lib/auth/roles";
 import { getSession, requireOpenPath } from "@/lib/authz";
 import { site, telHref } from "@/lib/site";
@@ -27,11 +29,8 @@ const NOTICES: Record<string, string> = {
      the new claim is attached to it. */
   "invite-linked":
     "Your invitation is accepted and attached to the account you already have. Nothing about your sign-in has changed — use your existing password.",
-  /* Every session on the account was signed out when the password changed, so
-     this is the next step for everyone. A staff account is asked for its
-     authenticator code after this, as at any other sign-in. */
   "password-reset":
-    "Your password is changed and every device was signed out. Sign in with your new password.",
+    "Your password changed. Sign in with your new password. Other devices must sign in again when their current access expires.",
   "password-changed":
     "Your password changed. Sign in with your new password. Other devices must sign in again when their current access expires.",
 };
@@ -45,6 +44,32 @@ export default async function LoginPage({
   const params = await searchParams;
   const rawNext = Array.isArray(params.next) ? params.next[0] : params.next;
   const next = safeNextPath(rawNext);
+  const noticeKey = Array.isArray(params.notice) ? params.notice[0] : params.notice;
+
+  // A failed sign-out can leave a valid session. Show the retry before the session redirect.
+  if (noticeKey === "sign-out-failed" || noticeKey === "reset-sign-out-failed") {
+    return (
+      <AuthShell
+        kicker="Account access"
+        heading="Check your sign-out."
+        intro={
+          <span role="alert">
+            {noticeKey === "reset-sign-out-failed" ? "Your password changed. " : null}
+            We could not confirm that all devices signed out. Try again before leaving this device.
+          </span>
+        }
+        footer={
+          <a href={telHref} className="text-accent underline underline-offset-4">
+            Call CMG at {site.phone} for help
+          </a>
+        }
+      >
+        <form action={signOut}>
+          <Button type="submit" className="w-full">Try signing out again</Button>
+        </form>
+      </AuthShell>
+    );
+  }
 
   const session = await getSession();
   if (session) redirect(next ?? landingPathFor(session.role));
@@ -62,7 +87,6 @@ export default async function LoginPage({
 
      Read once into a local rather than indexed twice, so the guard and the value
      cannot drift apart later. */
-  const noticeKey = Array.isArray(params.notice) ? params.notice[0] : params.notice;
   const notice =
     noticeKey && Object.hasOwn(NOTICES, noticeKey) ? NOTICES[noticeKey] : undefined;
 

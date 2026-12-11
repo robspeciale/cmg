@@ -165,6 +165,7 @@ vi.mock("@supabase/supabase-js", () => ({
 }));
 
 const { askQuestion, updateProfile, changePassword, withdrawConsent } = await import("./portal");
+const { notifyStaffOfQuestion } = await import("@/lib/claims/notify");
 const { idleState } = await import("./types");
 
 function form(fields: Record<string, string>): FormData {
@@ -236,6 +237,17 @@ describe("askQuestion — gate order: rate limit, then schema, then ownership", 
     expect(state.status).toBe("success");
     expect(state.message).toContain("Sent, and it is on your claim.");
     expect(state.message).toContain(stub.notifyWarning);
+    expect(notifyStaffOfQuestion).toHaveBeenCalledWith({
+      claimId: stub.CLAIM_ID, authorId: stub.USER_ID, question: "Is my roof covered?",
+    });
+  });
+
+  it("preserves the posted question when the staff notification request throws", async () => {
+    vi.mocked(notifyStaffOfQuestion).mockRejectedValueOnce(new Error("private"));
+    const state = await askQuestion(idleState, form({ claimId: stub.CLAIM_ID, body: "Any update?" }));
+    expect(state.status).toBe("success");
+    expect(state.message).toContain("could not confirm the alert");
+    expect(stub.inserted).toHaveBeenCalledTimes(1);
   });
 
   it("maps zero affected rows to the generic 'nothing changed' refusal", async () => {
@@ -275,7 +287,29 @@ describe("updateProfile", () => {
       first_name: "Dana",
       last_name: "Whitfield",
       phone: "407-555-0119",
+      phone_preference_set: true,
     });
+  });
+
+  it("records email-only even when the profile phone was already blank", async () => {
+    const state = await updateProfile(idleState, form({
+      firstName: "Dana", lastName: "Sample", contact: "email", phone: "407-555-0119",
+    }));
+    expect(stub.updated).toHaveBeenCalledWith(expect.objectContaining({
+      phone: null, phone_preference_set: true,
+    }));
+    expect(state.message).toContain("email only");
+  });
+
+  it("leaves all original phone numbers intact for a name edit", async () => {
+    await updateProfile(idleState, form({ firstName: "Dana", lastName: "Sample", contact: "keep" }));
+    expect(stub.updated).toHaveBeenCalledWith({ first_name: "Dana", last_name: "Sample" });
+  });
+
+  it("requires a phone number when calls are selected", async () => {
+    const state = await updateProfile(idleState, form({ firstName: "Dana", lastName: "Sample", contact: "phone" }));
+    expect(state.fieldErrors?.phone).toContain("phone number");
+    expect(stub.updated).not.toHaveBeenCalled();
   });
 
   it("maps a zero-row RLS refusal to the generic message rather than a database detail", async () => {
